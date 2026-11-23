@@ -124,6 +124,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/customers/{customer}/stats-range', [CustomersController::class, 'apiCustomerStatsRange']);
         Route::put('/customers/{customer}', [CustomersController::class, 'apiUpdate']);
         Route::delete('/customers/{customer}', [CustomersController::class, 'apiDestroy']);
+        Route::post('/resolve-maps-url', [CustomersController::class, 'apiResolveMapsUrl']);
 
         Route::get('/customers-accounts', [CustomersController::class, 'apiAccountsIndex']);
         Route::get('/customers/{customer}/account', [CustomersController::class, 'apiAccountDetails']);

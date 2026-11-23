@@ -393,8 +393,20 @@ class AuthController extends Controller
             'shop_name'    => 'nullable|string|max:150',
             'latitude'     => 'nullable|numeric',
             'longitude'    => 'nullable|numeric',
+            'location_url' => 'nullable|string',
             'region_id'    => 'nullable|exists:regions,id',
         ]);
+
+        $latitude = $request->filled('latitude') ? floatval($request->latitude) : null;
+        $longitude = $request->filled('longitude') ? floatval($request->longitude) : null;
+        $locationUrl = $request->input('location_url', $request->input('maps_link'));
+        if ((empty($latitude) || empty($longitude)) && !empty($locationUrl)) {
+            $parsed = CustomersController::parseCoordinatesFromUrlOrText($locationUrl);
+            if ($parsed) {
+                $latitude = $parsed['lat'];
+                $longitude = $parsed['lng'];
+            }
+        }
 
         $user->update([
             'name'  => $request->name,
@@ -408,8 +420,8 @@ class AuthController extends Controller
                 'phone_number' => $phoneNumber,
                 'address'      => $request->address,
                 'shop_name'    => $request->shop_name ?: ($request->name . ' (عميل)'),
-                'latitude'     => $request->latitude,
-                'longitude'    => $request->longitude,
+                'latitude'     => $latitude !== null ? $latitude : $user->profile->latitude,
+                'longitude'    => $longitude !== null ? $longitude : $user->profile->longitude,
                 'region_id'    => $request->region_id ?: $user->profile->region_id,
             ]);
         } else {
@@ -418,8 +430,8 @@ class AuthController extends Controller
                 'phone_number' => $phoneNumber,
                 'address'      => $request->address,
                 'shop_name'    => $request->shop_name ?: ($request->name . ' (عميل)'),
-                'latitude'     => $request->latitude,
-                'longitude'    => $request->longitude,
+                'latitude'     => $latitude,
+                'longitude'    => $longitude,
                 'region_id'    => $request->region_id,
             ]);
         }

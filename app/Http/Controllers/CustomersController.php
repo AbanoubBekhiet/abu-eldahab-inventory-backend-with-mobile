@@ -769,7 +769,21 @@ class CustomersController extends Controller
             'shop_name'         => 'nullable|string|max:255',
             'category_of_place' => 'nullable|string|max:255',
             'region_id'         => 'nullable|exists:regions,id',
+            'latitude'          => 'nullable|numeric',
+            'longitude'         => 'nullable|numeric',
+            'location_url'      => 'nullable|string',
         ]);
+
+        $latitude = $request->filled('latitude') ? floatval($request->latitude) : null;
+        $longitude = $request->filled('longitude') ? floatval($request->longitude) : null;
+        $locationUrl = $request->input('location_url', $request->input('maps_link'));
+        if ((empty($latitude) || empty($longitude)) && !empty($locationUrl)) {
+            $parsed = self::parseCoordinatesFromUrlOrText($locationUrl);
+            if ($parsed) {
+                $latitude = $parsed['lat'];
+                $longitude = $parsed['lng'];
+            }
+        }
 
         DB::beginTransaction();
         try {
@@ -789,6 +803,8 @@ class CustomersController extends Controller
                 'shop_name'         => $request->shop_name,
                 'category_of_place' => $request->category_of_place,
                 'region_id'         => $request->filled('region_id') ? $request->region_id : null,
+                'latitude'          => $latitude,
+                'longitude'         => $longitude,
             ]);
 
             DB::commit();
@@ -816,7 +832,21 @@ class CustomersController extends Controller
             'shop_name'         => 'nullable|string|max:255',
             'category_of_place' => 'nullable|string|max:255',
             'region_id'         => 'nullable|exists:regions,id',
+            'latitude'          => 'nullable|numeric',
+            'longitude'         => 'nullable|numeric',
+            'location_url'      => 'nullable|string',
         ]);
+
+        $latitude = $request->filled('latitude') ? floatval($request->latitude) : null;
+        $longitude = $request->filled('longitude') ? floatval($request->longitude) : null;
+        $locationUrl = $request->input('location_url', $request->input('maps_link'));
+        if ((empty($latitude) || empty($longitude)) && !empty($locationUrl)) {
+            $parsed = self::parseCoordinatesFromUrlOrText($locationUrl);
+            if ($parsed) {
+                $latitude = $parsed['lat'];
+                $longitude = $parsed['lng'];
+            }
+        }
 
         DB::beginTransaction();
         try {
@@ -828,22 +858,50 @@ class CustomersController extends Controller
 
             $phone = $request->phone_number ?: $request->phone;
 
+            $profileData = [
+                'phone_number'      => $phone,
+                'address'           => $request->address,
+                'shop_name'         => $request->shop_name,
+                'category_of_place' => $request->category_of_place,
+                'region_id'         => $request->filled('region_id') ? $request->region_id : null,
+            ];
+
+            if ($latitude !== null && $longitude !== null) {
+                $profileData['latitude'] = $latitude;
+                $profileData['longitude'] = $longitude;
+            } elseif ($request->has('latitude') && $request->latitude === null) {
+                $profileData['latitude'] = null;
+                $profileData['longitude'] = null;
+            }
+
             $user->profile()->updateOrCreate(
                 ['user_id' => $user->id],
-                [
-                    'phone_number'      => $phone,
-                    'address'           => $request->address,
-                    'shop_name'         => $request->shop_name,
-                    'category_of_place' => $request->category_of_place,
-                    'region_id'         => $request->filled('region_id') ? $request->region_id : null,
-                ]
+                $profileData
             );
 
             DB::commit();
-            return response()->json(['success' => true, 'message' => 'تم تحديث بيانات العميل بنجاح!']);
+            $user->load('profile.region');
+
+            return response()->json([
+                'success' => true,
+                'message' => 'تم تحديث بيانات العميل بنجاح!',
+                'customer' => [
+                    'id'                => $user->id,
+                    'name'              => $user->name,
+                    'email'             => $user->email,
+                    'phone'             => $user->profile?->phone_number ?? '—',
+                    'shop_name'         => $user->profile?->shop_name ?? '—',
+                    'address'           => $user->profile?->address ?? '—',
+                    'latitude'          => $user->profile?->latitude ? floatval($user->profile->latitude) : null,
+                    'longitude'         => $user->profile?->longitude ? floatval($user->profile->longitude) : null,
+                    'region_id'         => $user->profile?->region_id,
+                    'region'            => $user->profile?->region?->name ?? '—',
+                    'category_of_place' => $user->profile?->category_of_place ?? '—',
+                ]
+            ]);
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء تحديث بيانات العميل.'], 500);
+            return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء تحديث بيانات العميل: ' . $e->getMessage()], 500);
         }
     }
 
@@ -861,6 +919,92 @@ class CustomersController extends Controller
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء حذف العميل.'], 500);
         }
+    }
+
+    /**
+     * Resolve Google Maps URL or text to coordinates [lat, lng].
+     */
+    public static function parseCoordinatesFromUrlOrText($input)
+    {
+        if (empty($input)) return null;
+        $input = trim($input);
+
+        // 1. Direct lat,lng: "30.0444, 31.2357"
+        if (preg_match('/^(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)$/', $input, $m)) {
+            return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+        }
+
+        // 2. Query param q=lat,lng or query=lat,lng or ll=lat,lng or center=lat,lng
+        if (preg_match('/[?&](?:q|query|ll|center|sll)=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/', $input, $m)) {
+            return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+        }
+
+        // 3. @lat,lng e.g. @30.0444,31.2357,17z
+        if (preg_match('/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/', $input, $m)) {
+            return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+        }
+
+        // 4. !3dlat!4dlng (Google Maps place data)
+        if (preg_match('/!3d(-?\d{1,2}\.\d+).*?!4d(-?\d{1,3}\.\d+)/', $input, $m)) {
+            return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+        }
+
+        // 5. If it is a URL (especially shortened like maps.app.goo.gl or goo.gl/maps), follow redirects
+        if (filter_var($input, FILTER_VALIDATE_URL) || str_starts_with($input, 'http://') || str_starts_with($input, 'https://')) {
+            try {
+                $ch = curl_init($input);
+                curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_NOBODY, true);
+                curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+                curl_setopt($ch, CURLOPT_TIMEOUT, 6);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                curl_exec($ch);
+                $effectiveUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+                curl_close($ch);
+
+                if ($effectiveUrl && $effectiveUrl !== $input) {
+                    if (preg_match('/[?&](?:q|query|ll|center|sll)=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/', $effectiveUrl, $m)) {
+                        return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+                    }
+                    if (preg_match('/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/', $effectiveUrl, $m)) {
+                        return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+                    }
+                    if (preg_match('/!3d(-?\d{1,2}\.\d+).*?!4d(-?\d{1,3}\.\d+)/', $effectiveUrl, $m)) {
+                        return ['lat' => floatval($m[1]), 'lng' => floatval($m[2])];
+                    }
+                }
+            } catch (\Throwable $e) {
+                \Log::warning('Failed resolving maps URL: ' . $e->getMessage());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * API: Resolve a Google Maps URL or coordinates text to lat/lng.
+     */
+    public function apiResolveMapsUrl(Request $request)
+    {
+        $request->validate([
+            'url' => 'required|string',
+        ]);
+
+        $coords = self::parseCoordinatesFromUrlOrText($request->url);
+        if (!$coords) {
+            return response()->json([
+                'success' => false,
+                'message' => 'تعذر استخراج إحداثيات الموقع من هذا الرابط. يرجى التأكد من صحة الرابط أو إدخال الإحداثيات مباشرة.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success'   => true,
+            'latitude'  => $coords['lat'],
+            'longitude' => $coords['lng'],
+            'message'   => 'تم استخراج الإحداثيات بنجاح!',
+        ]);
     }
 
     public function apiCustomerOrders(Request $request, $id)
@@ -970,7 +1114,7 @@ class CustomersController extends Controller
 
         $query = User::where('role', 'customer')
             ->select('users.*')
-            ->with(['profile', 'transactions'])
+            ->with(['profile.region', 'transactions'])
             ->addSelect([
                 'abs_balance' => \App\Models\CustomerTransaction::selectRaw('ABS(COALESCE(SUM(amount), 0))')
                     ->whereColumn('user_id', 'users.id')
@@ -991,12 +1135,17 @@ class CustomersController extends Controller
         $customers = collect($paginator->items())->map(function ($user) {
             $balance = floatval($user->transactions->sum('amount'));
             return [
-                'id'        => $user->id,
-                'name'      => $user->name,
-                'phone'     => $user->profile?->phone_number ?? '—',
-                'shop_name' => $user->profile?->shop_name ?? '—',
-                'address'   => $user->profile?->address ?? '—',
-                'balance'   => round($balance, 2),
+                'id'                => $user->id,
+                'name'              => $user->name,
+                'phone'             => $user->profile?->phone_number ?? '—',
+                'shop_name'         => $user->profile?->shop_name ?? '—',
+                'address'           => $user->profile?->address ?? '—',
+                'latitude'          => $user->profile?->latitude ? floatval($user->profile->latitude) : null,
+                'longitude'         => $user->profile?->longitude ? floatval($user->profile->longitude) : null,
+                'region_id'         => $user->profile?->region_id,
+                'region'            => $user->profile?->region?->name ?? '—',
+                'category_of_place' => $user->profile?->category_of_place ?? '—',
+                'balance'           => round($balance, 2),
             ];
         });
 
@@ -1013,7 +1162,7 @@ class CustomersController extends Controller
 
     public function apiAccountDetails(Request $request, $id)
     {
-        $user = User::with('profile')->findOrFail($id);
+        $user = User::with('profile.region')->findOrFail($id);
 
         // Auto sync any customer order that does not have a corresponding CustomerTransaction entry
         $existingOrderIdsInTx = \App\Models\CustomerTransaction::where('user_id', $id)
@@ -1080,11 +1229,17 @@ class CustomersController extends Controller
 
         return response()->json([
             'customer' => [
-                'id'        => $user->id,
-                'name'      => $user->name,
-                'phone'     => $user->profile?->phone_number ?? '—',
-                'shop_name' => $user->profile?->shop_name ?? '—',
-                'address'   => $user->profile?->address ?? '—',
+                'id'                => $user->id,
+                'name'              => $user->name,
+                'email'             => $user->email,
+                'phone'             => $user->profile?->phone_number ?? '—',
+                'shop_name'         => $user->profile?->shop_name ?? '—',
+                'address'           => $user->profile?->address ?? '—',
+                'latitude'          => $user->profile?->latitude ? floatval($user->profile->latitude) : null,
+                'longitude'         => $user->profile?->longitude ? floatval($user->profile->longitude) : null,
+                'region_id'         => $user->profile?->region_id,
+                'region'            => $user->profile?->region?->name ?? '—',
+                'category_of_place' => $user->profile?->category_of_place ?? '—',
             ],
             'transactions' => [
                 'data'         => $transactions->values()->all(),
@@ -1157,11 +1312,13 @@ class CustomersController extends Controller
                 'email'      => $user->email,
                 'phone'      => $user->profile?->phone_number ?? '—',
                 'shop_name'  => $user->profile?->shop_name ?? '—',
-                'address'    => $user->profile?->address ?? '—',
-                'region'     => $user->profile?->region?->name ?? '—',
-                'latitude'   => $user->profile?->latitude,
-                'longitude'  => $user->profile?->longitude,
-                'created_at' => $user->created_at ? $user->created_at->format('Y-m-d H:i') : '—',
+                'address'           => $user->profile?->address ?? '—',
+                'region_id'         => $user->profile?->region_id,
+                'region'            => $user->profile?->region?->name ?? '—',
+                'category_of_place' => $user->profile?->category_of_place ?? '—',
+                'latitude'          => $user->profile?->latitude ? floatval($user->profile->latitude) : null,
+                'longitude'         => $user->profile?->longitude ? floatval($user->profile->longitude) : null,
+                'created_at'        => $user->created_at ? $user->created_at->format('Y-m-d H:i') : '—',
             ];
         });
 
