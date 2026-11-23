@@ -6,7 +6,7 @@ import Cart from './components/Cart'
 import POSProductCard from './components/POSProductCard'
 import PendingCartsPanel from './components/PendingCartsPanel'
 import CategoryFilter from '../products/components/CategoryFilter'
-import { Minimize2, ArrowLeft, RefreshCw, ShoppingBag, Printer, X, Check, AlertCircle } from 'lucide-react'
+import { Minimize2, ArrowLeft, RefreshCw, ShoppingBag, Printer, X, Check, AlertCircle, RotateCcw } from 'lucide-react'
 import { buildPrintHTML, silentPrint } from '../orders/components/OrderDetailsModal'
 import api from '../../shared/services/api'
 
@@ -23,39 +23,183 @@ export default function POSIndex({
     const loadMoreRef = useRef(null)
 
     // Active cart state (persisted in database carts table)
-    const [cart, setCart] = useState(() => initialActiveCart || [])
+    const [cart, setCart] = useState(() => (Array.isArray(initialActiveCart) ? initialActiveCart : []))
     const [selectedCustomer, setSelectedCustomer] = useState(() => initialActiveCustomer || null)
     const [showCart, setShowCart]                 = useState(false)
+    const [isCartLoaded, setIsCartLoaded]         = useState(() => (Array.isArray(initialActiveCart) && initialActiveCart.length > 0) || !!initialActiveCustomer)
 
-    const isInitialMount = useRef(true)
+    const [editingOrder, setEditingOrder] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search)
+            return urlParams.get('editing_order') || localStorage.getItem('pos_editing_order') || null
+        }
+        return null
+    })
+    const [editingOrderId, setEditingOrderId] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search)
+            return urlParams.get('original_order_id') || localStorage.getItem('pos_editing_order_id') || null
+        }
+        return null
+    })
+    const [editingOrderCreatedAt, setEditingOrderCreatedAt] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search)
+            return urlParams.get('original_created_at') || localStorage.getItem('pos_editing_order_created_at') || null
+        }
+        return null
+    })
+    const [showFullReturnModal, setShowFullReturnModal] = useState(false)
+    const hadItemsRef = useRef(false)
+
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search)
+            const oId = urlParams.get('original_order_id')
+            const oCreated = urlParams.get('original_created_at')
+            if (oId) {
+                localStorage.setItem('pos_editing_order_id', oId)
+                setEditingOrderId(oId)
+            }
+            if (oCreated) {
+                localStorage.setItem('pos_editing_order_created_at', oCreated)
+                setEditingOrderCreatedAt(oCreated)
+            }
+        }
+    }, [])
+
+    const lastSyncedPayloadRef = useRef(null)
+    const currentCartRef = useRef(cart)
+    const currentCustomerRef = useRef(selectedCustomer)
+
+    useEffect(() => {
+        currentCartRef.current = cart
+        currentCustomerRef.current = selectedCustomer
+        if (cart.length > 0) {
+            hadItemsRef.current = true
+        }
+    }, [cart, selectedCustomer])
+
+    // Fetch active cart and customer from database carts table on mount
+    useEffect(() => {
+        let isMounted = true
+
+        // Clean up deprecated localStorage keys
+        try {
+            localStorage.removeItem('pos_active_cart')
+            localStorage.removeItem('pos_active_customer')
+        } catch (e) {}
+
+        api.get('/pos/active-cart')
+            .then(res => {
+                if (!isMounted) return
+                if (res.data?.success) {
+                    const serverItems = Array.isArray(res.data.activeCart) ? res.data.activeCart : []
+                    const serverCustomer = res.data.activeCustomer || null
+
+                    if (serverItems.length > 0) {
+                        setCart(serverItems)
+                    }
+                    if (serverCustomer) {
+                        setSelectedCustomer(serverCustomer)
+                    }
+
+                    lastSyncedPayloadRef.current = JSON.stringify({
+                        customerId: serverCustomer?.id || null,
+                        items: serverItems.map(item => ({
+                            id: item.id,
+                            quantity: item.quantity,
+                            price: item.price,
+                        }))
+                    })
+                }
+                setIsCartLoaded(true)
+            })
+            .catch(err => {
+                console.error('Failed to load active cart from database:', err)
+                if (isMounted) setIsCartLoaded(true)
+            })
+
+        return () => {
+            isMounted = false
+        }
+    }, [])
 
     // Debounce cart & customer sync to backend carts table
     useEffect(() => {
-        if (isInitialMount.current) {
-            isInitialMount.current = false
-            // Clear deprecated localStorage items if present
-            try {
-                localStorage.removeItem('pos_active_cart')
-                localStorage.removeItem('pos_active_customer')
-            } catch (e) {}
+        if (!isCartLoaded) return
+
+        const currentPayload = {
+            customerId: selectedCustomer?.id || null,
+            items: cart.map(item => ({
+                id: item.id,
+                quantity: item.quantity,
+                price: item.price,
+            }))
+        }
+        const currentPayloadStr = JSON.stringify(currentPayload)
+
+        // Skip if already in sync with backend snapshot
+        if (lastSyncedPayloadRef.current === currentPayloadStr) {
             return
         }
 
         const timer = setTimeout(() => {
             api.post('/pos/sync-cart', {
-                customer_id: selectedCustomer?.id || null,
-                items: cart.map(item => ({
+                customer_id: currentPayload.customerId,
+                items: currentPayload.items,
+            }).then(() => {
+                lastSyncedPayloadRef.current = currentPayloadStr
+            }).catch(err => {
+                console.error('Failed to sync POS cart to database:', err)
+            })
+        }, 300)
+
+        return () => clearTimeout(timer)
+    }, [cart, selectedCustomer, isCartLoaded])
+
+    // Flush any unsynced changes immediately when navigating away or closing the page
+    useEffect(() => {
+        const flushSync = () => {
+            if (!isCartLoaded) return
+            const currentPayload = {
+                customerId: currentCustomerRef.current?.id || null,
+                items: (currentCartRef.current || []).map(item => ({
                     id: item.id,
                     quantity: item.quantity,
                     price: item.price,
                 }))
-            }).catch(err => {
-                console.error('Failed to sync POS cart to database:', err)
-            })
-        }, 400)
+            }
+            const currentPayloadStr = JSON.stringify(currentPayload)
+            if (lastSyncedPayloadRef.current === currentPayloadStr) return
 
-        return () => clearTimeout(timer)
-    }, [cart, selectedCustomer])
+            const token = localStorage.getItem('auth_token')
+            if (!token) return
+
+            fetch('/api/pos/sync-cart', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    customer_id: currentPayload.customerId,
+                    items: currentPayload.items
+                }),
+                keepalive: true
+            }).catch(() => {})
+        }
+
+        window.addEventListener('beforeunload', flushSync)
+        window.addEventListener('pagehide', flushSync)
+
+        return () => {
+            window.removeEventListener('beforeunload', flushSync)
+            window.removeEventListener('pagehide', flushSync)
+            flushSync()
+        }
+    }, [isCartLoaded])
 
     // Receipt print preview state
     const [receipt, setReceipt]                   = useState(null)
@@ -186,6 +330,7 @@ export default function POSIndex({
             setNotice({ type: 'success', text: data.message || 'تم حفظ السلة كسلة معلقة بنجاح!' })
             setCart([])
             setSelectedCustomer(null)
+            lastSyncedPayloadRef.current = JSON.stringify({ customerId: null, items: [] })
             // Optimistically add the saved cart to local list immediately
             if (data.pending_cart) {
                 setLocalPendingCarts(prev => [{ ...data.pending_cart, customer: null, items: [] }, ...prev])
@@ -205,8 +350,14 @@ export default function POSIndex({
         },
         onSuccess: (data) => {
             if (data.resumed_cart) {
-                setCart(data.resumed_cart.items || [])
-                setSelectedCustomer(data.resumed_cart.customer || null)
+                const resumedItems = data.resumed_cart.items || []
+                const resumedCustomer = data.resumed_cart.customer || null
+                setCart(resumedItems)
+                setSelectedCustomer(resumedCustomer)
+                lastSyncedPayloadRef.current = JSON.stringify({
+                    customerId: resumedCustomer?.id || null,
+                    items: resumedItems.map(i => ({ id: i.id, quantity: i.quantity, price: i.price }))
+                })
                 setNotice({ type: 'success', text: 'تم استئناف السلة المعلقة!' })
             }
             queryClient.invalidateQueries({ queryKey: ['pos-meta'] })
@@ -228,6 +379,21 @@ export default function POSIndex({
             }
             setCart([])
             setSelectedCustomer(null)
+            lastSyncedPayloadRef.current = JSON.stringify({ customerId: null, items: [] })
+            try {
+                localStorage.removeItem('pos_editing_order')
+                localStorage.removeItem('pos_editing_order_id')
+                localStorage.removeItem('pos_editing_order_created_at')
+                const url = new URL(window.location.href)
+                url.searchParams.delete('editing_order')
+                url.searchParams.delete('original_order_id')
+                url.searchParams.delete('original_created_at')
+                window.history.replaceState({}, '', url.pathname)
+            } catch (e) {}
+            setEditingOrder(null)
+            setEditingOrderId(null)
+            setEditingOrderCreatedAt(null)
+            hadItemsRef.current = false
             setNotice({ type: 'success', text: data.message || 'تم إتمام الطلب بنجاح!' })
             queryClient.invalidateQueries({ queryKey: ['pos-meta'] })
         },
@@ -292,14 +458,24 @@ export default function POSIndex({
     const decrement = (id) => setCart(prev => {
         const item = prev.find(i => i.id === id)
         if (item && item.quantity === 1) {
-            return prev.filter(i => i.id !== id)
+            const nextCart = prev.filter(i => i.id !== id)
+            if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
+                setShowFullReturnModal(true)
+            }
+            return nextCart
         }
         return prev.map(i => i.id === id ? { ...i, quantity: i.quantity - 1 } : i)
     })
 
     const changeQuantity = (id, newQty) => {
         if (newQty <= 0) {
-            setCart(prev => prev.filter(i => i.id !== id))
+            setCart(prev => {
+                const nextCart = prev.filter(i => i.id !== id)
+                if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
+                    setShowFullReturnModal(true)
+                }
+                return nextCart
+            })
             return
         }
         setCart(prev => prev.map(i => {
@@ -313,18 +489,53 @@ export default function POSIndex({
             return i
         }))
     }
-    const remove = (id) => setCart(prev => prev.filter(i => i.id !== id))
+    const remove = (id) => setCart(prev => {
+        const nextCart = prev.filter(i => i.id !== id)
+        if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
+            setShowFullReturnModal(true)
+        }
+        return nextCart
+    })
     const changePrice = (id, newPrice) => setCart(prev => prev.map(i => i.id === id ? { ...i, price: newPrice } : i))
     const clearCart = () => {
         setCart([])
         setSelectedCustomer(null)
+        lastSyncedPayloadRef.current = JSON.stringify({ customerId: null, items: [] })
         api.post('/pos/clear-cart').catch(err => {
             console.error('Failed to clear POS cart in database:', err)
         })
     }
 
+    const handleConfirmFullReturn = () => {
+        const orderNum = editingOrder
+        clearCart()
+        setEditingOrder(null)
+        setEditingOrderId(null)
+        setEditingOrderCreatedAt(null)
+        hadItemsRef.current = false
+        try {
+            localStorage.removeItem('pos_editing_order')
+            localStorage.removeItem('pos_editing_order_id')
+            localStorage.removeItem('pos_editing_order_created_at')
+            const url = new URL(window.location.href)
+            url.searchParams.delete('editing_order')
+            url.searchParams.delete('original_order_id')
+            url.searchParams.delete('original_created_at')
+            window.history.replaceState({}, '', url.pathname)
+        } catch (e) {}
+        setShowFullReturnModal(false)
+        setNotice({
+            type: 'success',
+            text: orderNum ? `تم إرجاع الطلب (${orderNum}) بالكامل كأن لم يكن، واستعادة الكميات للمخزن بنجاح!` : 'تم إرجاع الطلب بالكامل واستعادة الكميات بنجاح!'
+        })
+    }
+
     // Save cart as pending
     const handleSaveCart = (customer) => {
+        if (editingOrder) {
+            setNotice({ type: 'error', text: 'لا يمكن حفظ السلة كمعلقة أثناء تعديل طلب سابق. يمكنك فقط حفظ تعديل الطلب أو إرجاعه بالكامل.' })
+            return
+        }
         const targetCustomer = customer || selectedCustomer
         if (!targetCustomer || !targetCustomer.id) {
             setNotice({ type: 'error', text: 'يجب اختيار عميل أولاً لحفظ السلة المعلقة' })
@@ -348,6 +559,10 @@ export default function POSIndex({
 
     // Swap / Resume pending cart
     const handleResume = (pendingCart) => {
+        if (editingOrder) {
+            setNotice({ type: 'error', text: `لا يمكن استئناف سلة أخرى أثناء تعديل الطلب (${editingOrder}). يرجى حفظ وتعديل الطلب أو إرجاعه أولاً.` })
+            return
+        }
         const total = cart.reduce((s, i) => s + i.price * i.quantity, 0)
         const items_count = cart.reduce((s, i) => s + i.quantity, 0)
 
@@ -392,6 +607,8 @@ export default function POSIndex({
             total_price: parseFloat(total.toFixed(2)),
             payment_type: paymentType,
             paid_amount: paymentType === 'آجل' ? paidAmount : parseFloat(total.toFixed(2)),
+            original_order_id: editingOrderId || undefined,
+            original_created_at: editingOrderCreatedAt || undefined,
         })
     }
 
@@ -434,18 +651,50 @@ export default function POSIndex({
                 {/* Back button + title */}
                 <div className="flex items-center gap-2 flex-shrink-0">
                     <button
-                        onClick={() => window.history.back()}
-                        className="p-1.5 rounded-lg hover:bg-[#FAF9F6] transition-colors border border-[#EAE8E2]"
+                        type="button"
+                        onClick={() => {
+                            if (editingOrder) {
+                                if (window.confirm(`أنت حالياً في وضع تعديل الطلب (${editingOrder}). هل تريد الخروج والعودة لصفحة الطلبات؟`)) {
+                                    window.location.href = '/orders'
+                                }
+                                return
+                            }
+                            window.location.href = '/orders'
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-[#FAF9F6] transition-colors border border-[#EAE8E2] cursor-pointer"
+                        title="العودة لصفحة الطلبات"
                     >
                         <ArrowLeft className="w-4 h-4 text-[#5C5950]" />
                     </button>
                     <h1 className="text-sm font-bold text-[#1A2D23] font-serif whitespace-nowrap">شاشة المبيعات</h1>
+                    {editingOrder && (
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FFF8F7] border border-[#F5C2C0] text-[#C0392B] text-xs font-bold flex-shrink-0">
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>تعديل الطلب: {editingOrder}</span>
+                            <button
+                                type="button"
+                                onClick={() => setShowFullReturnModal(true)}
+                                className="text-[10px] underline hover:text-[#962D22] mr-1 cursor-pointer font-bold"
+                                title="إرجاع الطلب بالكامل كأن لم يكن"
+                            >
+                                (إرجاع بالكامل)
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 {/* Pending carts horizontal strip */}
                 <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden">
-                    <span className="text-[10px] font-semibold text-[#9A978F] whitespace-nowrap flex-shrink-0">معلقة:</span>
-                    <PendingCartsPanel pendingCarts={localPendingCarts} onResume={handleResume} onDelete={(id) => deletePendingCartMutation.mutate(id)} />
+                    {!editingOrder ? (
+                        <>
+                            <span className="text-[10px] font-semibold text-[#9A978F] whitespace-nowrap flex-shrink-0">معلقة:</span>
+                            <PendingCartsPanel pendingCarts={localPendingCarts} onResume={handleResume} onDelete={(id) => deletePendingCartMutation.mutate(id)} />
+                        </>
+                    ) : (
+                        <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#FFF8F7] border border-[#F5C2C0] text-[#C0392B] text-xs font-semibold">
+                            <span>وضع تعديل الطلب ({editingOrder}) — المتاح فقط: حفظ وتعديل الطلب أو إرجاعه بالكامل</span>
+                        </div>
+                    )}
                 </div>
 
                 {/* Toast Notification */}
@@ -569,6 +818,9 @@ export default function POSIndex({
                             selectedCustomer={selectedCustomer}
                             setSelectedCustomer={setSelectedCustomer}
                             isSaving={isSaving}
+                            isLoadingCart={!isCartLoaded}
+                            editingOrder={editingOrder}
+                            onFullReturnPrompt={() => setShowFullReturnModal(true)}
                         />
                     </div>
                 </div>
@@ -781,6 +1033,38 @@ export default function POSIndex({
                             </button>
                         </div>
 
+                    </div>
+                </div>
+            )}
+
+            {/* ── Full Return Confirmation Small Modal ── */}
+            {showFullReturnModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A2D23]/40 backdrop-blur-sm p-4">
+                    <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-[#EAE8E2] text-right animate-[zoomIn_0.2s_ease-out]" dir="rtl">
+                        <div className="w-12 h-12 rounded-2xl bg-[#FDEEEC] flex items-center justify-center mb-4 text-[#C0392B]">
+                            <RotateCcw className="w-6 h-6" />
+                        </div>
+                        <h3 className="text-base font-bold text-[#1A2D23] mb-2">إرجاع الطلب بالكامل</h3>
+                        <p className="text-xs text-[#5C5950] leading-relaxed mb-6">
+                            تم حذف منتجات الطلب <span className="font-bold text-[#1A2D23]">({editingOrder})</span>. هل تريد إرجاع الطلب بالكامل؟
+                            <br />
+                            سيتم إلغاء الطلب نهائياً كأن لم يكن، مع الحفاظ على استرجاع الكميات للمخزن وضبط رصيد العميل.
+                        </p>
+                        <div className="flex items-center gap-2">
+                            <button
+                                onClick={handleConfirmFullReturn}
+                                className="flex-1 py-2.5 px-4 rounded-xl bg-[#C0392B] hover:bg-[#A93226] text-white text-xs font-bold transition-all shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                                <RotateCcw className="w-4 h-4" />
+                                إرجاع الطلب بالكامل
+                            </button>
+                            <button
+                                onClick={() => setShowFullReturnModal(false)}
+                                className="py-2.5 px-4 rounded-xl border border-[#EAE8E2] hover:bg-[#FAF9F6] text-[#5C5950] text-xs font-bold transition-colors cursor-pointer"
+                            >
+                                إلغاء
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

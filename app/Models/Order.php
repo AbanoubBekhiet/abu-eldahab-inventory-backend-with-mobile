@@ -20,6 +20,7 @@ class Order extends Model
         'credit_used',
         'notes',
         'source',
+        'created_at',
     ];
 
     public function user()

@@ -8,6 +8,9 @@ use App\Models\OrderReturn;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\CustomerTransaction;
+use App\Models\Cart;
+use App\Models\PendingCart;
+use App\Models\PendingCartItem;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -781,6 +784,194 @@ class OrdersController extends Controller
             return response()->json(['success' => true, 'message' => 'تم حذف الطلب بنجاح!']);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء حذف الطلب.'], 500);
+        }
+    }
+
+    /**
+     * Open an existing order in POS for re-editing / re-doing from scratch.
+     * Parks existing POS cart items (if any) as a pending cart.
+     * Restores stock and reverses customer transactions for this order.
+     * Inserts the order items and customer into active carts table.
+     * Deletes the original order.
+     */
+    public function apiEditInPos(Request $request, $id)
+    {
+        $userId = $request->user()?->id ?? auth()->id();
+        if (!$userId) {
+            return response()->json(['success' => false, 'message' => 'غير مصرح'], 401);
+        }
+
+        $order = Order::with(['products', 'returns', 'user'])->findOrFail($id);
+
+        DB::beginTransaction();
+        try {
+            // 1. Check if the cashier currently has items in the active POS cart (carts table)
+            $currentCartRows = Cart::where('user_id', $userId)->get();
+            $itemsToPark = $currentCartRows->whereNotNull('product_id')->where('quantity', '>', 0);
+
+            if ($itemsToPark->isNotEmpty()) {
+                // Find existing customer or fallback to any customer
+                $existingCustomerId = $currentCartRows->firstWhere('customer_id', '!=', null)?->customer_id;
+                if (!$existingCustomerId) {
+                    $existingCustomerId = User::where('role', 'customer')->value('id') ?? User::first()?->id;
+                }
+
+                $total = 0;
+                $itemsCount = 0;
+                foreach ($itemsToPark as $cItem) {
+                    $total += floatval($cItem->price) * floatval($cItem->quantity);
+                    $itemsCount += floatval($cItem->quantity);
+                }
+
+                $pendingCart = PendingCart::create([
+                    'customer_id' => $existingCustomerId,
+                    'total'       => round($total, 2),
+                    'items_count' => intval(round($itemsCount)),
+                ]);
+
+                foreach ($itemsToPark as $cItem) {
+                    PendingCartItem::create([
+                        'pending_cart_id' => $pendingCart->id,
+                        'product_id'      => $cItem->product_id,
+                        'quantity'        => $cItem->quantity,
+                        'price'           => $cItem->price,
+                        'total_price'     => $cItem->price * $cItem->quantity,
+                    ]);
+                }
+            }
+
+            // Clear current working cart in database
+            Cart::where('user_id', $userId)->delete();
+
+            // 2. Prepare items from the order to be restored into POS
+            $returnedMap = $order->returns->groupBy('product_id')->map(fn($r) => $r->sum('quantity'));
+            $orderCustomerId = $order->user_id;
+            $now = now();
+            $cartInsertData = [];
+
+            foreach ($order->products as $product) {
+                $orderedQty = floatval($product->pivot->quantity);
+                $returnedQty = floatval($returnedMap->get($product->id, 0));
+                $netQty = max(0, $orderedQty - $returnedQty);
+
+                if ($netQty > 0) {
+                    // Restore stock back to the product inventory so it is available for re-selling/editing
+                    Product::where('id', $product->id)->increment('stock', $netQty);
+
+                    $unitPrice = floatval($product->pivot->price);
+                    $cartInsertData[] = [
+                        'user_id'     => $userId,
+                        'customer_id' => $orderCustomerId,
+                        'product_id'  => $product->id,
+                        'quantity'    => $netQty,
+                        'price'       => $unitPrice,
+                        'total_price' => $netQty * $unitPrice,
+                        'created_at'  => $now,
+                        'updated_at'  => $now,
+                    ];
+                }
+            }
+
+            // If order had items, insert them into carts table; if no items, still retain customer
+            if (!empty($cartInsertData)) {
+                Cart::insert($cartInsertData);
+            } elseif ($orderCustomerId) {
+                Cart::create([
+                    'user_id'     => $userId,
+                    'customer_id' => $orderCustomerId,
+                    'product_id'  => null,
+                    'quantity'    => 0,
+                    'price'       => 0,
+                    'total_price' => 0,
+                ]);
+            }
+
+            // 3. Remove customer transactions associated with this order so customer balance is restored
+            CustomerTransaction::where('order_id', $order->id)->delete();
+
+            // 4. Record original order attributes before delete to preserve ID & created_at
+            $orderLabel = '#ORD-' . str_pad($order->id, 4, '0', STR_PAD_LEFT);
+            $originalOrderId = $order->id;
+            $originalCreatedAt = $order->created_at ? $order->created_at->toIso8601String() : null;
+
+            $order->returns()->delete();
+            $order->products()->detach();
+            $order->delete();
+
+            DB::commit();
+
+            $redirectUrl = '/pos?editing_order=' . urlencode($orderLabel)
+                . '&original_order_id=' . $originalOrderId
+                . ($originalCreatedAt ? '&original_created_at=' . urlencode($originalCreatedAt) : '');
+
+            return response()->json([
+                'success'             => true,
+                'message'             => "تم فتح الطلب {$orderLabel} في شاشة المبيعات للتعديل بنجاح",
+                'redirect_url'        => $redirectUrl,
+                'order_label'         => $orderLabel,
+                'original_order_id'   => $originalOrderId,
+                'original_created_at' => $originalCreatedAt,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error("Failed to edit order {$id} in POS: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'حدث خطأ أثناء فتح الطلب في شاشة المبيعات: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Cancel and fully return an order as if it never happened.
+     * Restores stock to products inventory.
+     * Reverses customer financial transactions.
+     * Deletes the order completely.
+     */
+    public function apiFullReturn(Request $request, $id)
+    {
+        $userId = $request->user()?->id ?? auth()->id();
+        if (!$userId) {
+            return response()->json(['success' => false, 'message' => 'غير مصرح'], 401);
+        }
+
+        $order = Order::with(['products', 'returns', 'user'])->findOrFail($id);
+
+        DB::beginTransaction();
+        try {
+            $returnedMap = $order->returns->groupBy('product_id')->map(fn($r) => $r->sum('quantity'));
+
+            foreach ($order->products as $product) {
+                $orderedQty = floatval($product->pivot->quantity);
+                $returnedQty = floatval($returnedMap->get($product->id, 0));
+                $netQty = max(0, $orderedQty - $returnedQty);
+
+                if ($netQty > 0) {
+                    Product::where('id', $product->id)->increment('stock', $netQty);
+                }
+            }
+
+            // Remove all customer transactions for this order
+            CustomerTransaction::where('order_id', $order->id)->delete();
+
+            $orderLabel = '#ORD-' . str_pad($order->id, 4, '0', STR_PAD_LEFT);
+            $order->returns()->delete();
+            $order->products()->detach();
+            $order->delete();
+
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'message' => "تم إرجاع الطلب {$orderLabel} بالكامل واستعادة الكميات للمخزن وضبط الحساب بنجاح.",
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error("Failed to fully return order {$id}: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'حدث خطأ أثناء إرجاع الطلب: ' . $e->getMessage(),
+            ], 500);
         }
     }
 }

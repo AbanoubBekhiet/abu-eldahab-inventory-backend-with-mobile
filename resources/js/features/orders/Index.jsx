@@ -7,8 +7,7 @@ import OrderRow from './components/OrderRow'
 import OrderDetailsModal from './components/OrderDetailsModal'
 import { buildPrintHTML, silentPrint } from './components/OrderDetailsModal'
 import DiscountModal from './components/DiscountModal'
-import ReturnModal from './components/ReturnModal'
-import { X, Smartphone, Monitor } from 'lucide-react'
+import { X, Smartphone, Monitor, RefreshCw } from 'lucide-react'
 import api from '../../shared/services/api'
 
 export default function OrdersIndex({
@@ -24,7 +23,6 @@ export default function OrdersIndex({
     // Modals
     const [detailsOrder, setDetailsOrder] = useState(null)      // full order with products
     const [discountOrder, setDiscountOrder] = useState(null)    // row-level data
-    const [returnOrder, setReturnOrder] = useState(null)        // full order with products
 
     const [loadingDetails, setLoadingDetails] = useState(false)
 
@@ -58,24 +56,49 @@ export default function OrdersIndex({
     }, [search, source])
 
     // React Query: Fetch first page
-    const { data: ordersData, isLoading: isOrdersLoading } = useQuery({
+    const { data: ordersData, isLoading: isOrdersLoading, refetch: refetchOrders, isRefetching } = useQuery({
         queryKey: ['orders', search, source],
         queryFn: async () => fetchOrders(1),
-        placeholderData: (!search && source === 'all' && initialOrders) ? { orders: initialOrders } : undefined,
         staleTime: 0,
+        refetchOnMount: 'always',
+        refetchOnWindowFocus: 'always',
     })
 
     // Seed and sync allOrders on first page
     useEffect(() => {
         if (!ordersData) return
         const firstPageData = ordersData.orders?.data || ordersData?.data || []
-        setAllOrders(prev => {
-            if (!prev || prev.length === 0 || page === 1) return firstPageData
-            const firstPageMap = new Map(firstPageData.map(item => [item.raw_id, item]))
-            return prev.map(item => firstPageMap.has(item.raw_id) ? firstPageMap.get(item.raw_id) : item)
-        })
+        setAllOrders(firstPageData)
         setHasMore(!!(ordersData.orders?.next_page || ordersData.orders?.next_page_url))
     }, [ordersData])
+
+    // Always reload orders fresh when navigating to this page or returning from bfcache/other tabs
+    useEffect(() => {
+        const handlePageShow = (event) => {
+            if (event.persisted) {
+                window.location.reload()
+                return
+            }
+            setPage(1)
+            queryClient.invalidateQueries({ queryKey: ['orders'] })
+            refetchOrders()
+        }
+
+        const handleFocus = () => {
+            queryClient.invalidateQueries({ queryKey: ['orders'] })
+            refetchOrders()
+        }
+
+        // Trigger on mount as well to ensure latest database state
+        refetchOrders()
+
+        window.addEventListener('pageshow', handlePageShow)
+        window.addEventListener('focus', handleFocus)
+        return () => {
+            window.removeEventListener('pageshow', handlePageShow)
+            window.removeEventListener('focus', handleFocus)
+        }
+    }, [queryClient, refetchOrders])
 
     // Infinite scroll observer
     useEffect(() => {
@@ -140,20 +163,72 @@ export default function OrdersIndex({
         try {
             const res = await api.get(`/orders/${order.raw_id}`)
             setDetailsOrder(res.data.order)
-        } catch {
-            setAlert({ type: 'error', message: 'تعذر تحميل تفاصيل الطلب' })
+        } catch (err) {
+            if (err.response?.status === 404) {
+                setAlert({ type: 'error', message: 'هذا الطلب لم يعد موجوداً (تم حذفه أو إرجاعه بالكامل). تم تحديث القائمة تلقائياً.' })
+                setAllOrders(prev => prev.filter(o => o.raw_id !== order.raw_id))
+                queryClient.invalidateQueries({ queryKey: ['orders'] })
+                refetchOrders()
+            } else {
+                setAlert({ type: 'error', message: 'تعذر تحميل تفاصيل الطلب' })
+            }
         } finally {
             setLoadingDetails(false)
         }
     }
 
-    const openReturn = async (order) => {
+    const handleEditOrder = async (order) => {
+        const orderId = order.raw_id || order.id
+        const orderLabel = order.id || `#ORD-${orderId}`
+
+        if (!window.confirm(`هل أنت متأكد من فتح الطلب (${orderLabel}) في شاشة المبيعات (POS) للتعديل؟\n\nسيتم إرجاع المنتجات إلى الكاشير وإعادة ضبط الرصيد والمخزون لتتمكن من تعديل الطلب أو إعادة إنشائه من جديد.`)) {
+            return
+        }
+
         setLoadingDetails(true)
         try {
-            const res = await api.get(`/orders/${order.raw_id}`)
-            setReturnOrder(res.data.order)
-        } catch {
-            setAlert({ type: 'error', message: 'تعذر تحميل بيانات الطلب' })
+            const res = await api.post(`/orders/${orderId}/edit-in-pos`)
+            if (res.data?.success) {
+                try {
+                    localStorage.setItem('pos_editing_order', orderLabel)
+                    if (res.data.original_order_id) {
+                        localStorage.setItem('pos_editing_order_id', String(res.data.original_order_id))
+                    }
+                    if (res.data.original_created_at) {
+                        localStorage.setItem('pos_editing_order_created_at', res.data.original_created_at)
+                    }
+                } catch (e) {}
+                window.location.href = res.data.redirect_url || '/pos'
+            } else {
+                setAlert({ type: 'error', message: res.data?.message || 'تعذر فتح الطلب للتعديل' })
+            }
+        } catch (err) {
+            setAlert({ type: 'error', message: err.response?.data?.message || 'حدث خطأ أثناء فتح الطلب للتعديل' })
+        } finally {
+            setLoadingDetails(false)
+        }
+    }
+
+    const handleFullReturn = async (order) => {
+        const orderId = order.raw_id || order.id
+        const orderLabel = order.id || `#ORD-${orderId}`
+
+        if (!window.confirm(`هل أنت متأكد من إرجاع الطلب (${orderLabel}) بالكامل؟\n\nسيتم إلغاء الطلب نهائياً كأن لم يكن، واسترجاع كافة الكميات للمخزن وضبط رصيد العميل.`)) {
+            return
+        }
+
+        setLoadingDetails(true)
+        try {
+            const res = await api.post(`/orders/${orderId}/full-return`)
+            if (res.data?.success) {
+                setAlert({ type: 'success', message: res.data?.message || 'تم إرجاع الطلب بالكامل بنجاح' })
+                setAllOrders(prev => prev.filter(o => o.raw_id !== orderId))
+                queryClient.invalidateQueries({ queryKey: ['orders'] })
+            } else {
+                setAlert({ type: 'error', message: res.data?.message || 'تعذر إرجاع الطلب' })
+            }
+        } catch (err) {
+            setAlert({ type: 'error', message: err.response?.data?.message || 'حدث خطأ أثناء إرجاع الطلب' })
         } finally {
             setLoadingDetails(false)
         }
@@ -175,11 +250,11 @@ export default function OrdersIndex({
                     order={detailsOrder}
                     onClose={() => setDetailsOrder(null)}
                     onDiscount={(o) => setDiscountOrder(o)}
-                    onReturn={(o) => setReturnOrder(o)}
+                    onEditOrder={(o) => handleEditOrder(o)}
+                    onFullReturn={(o) => handleFullReturn(o)}
                 />
             )}
             {discountOrder && <DiscountModal order={discountOrder} onClose={() => setDiscountOrder(null)} />}
-            {returnOrder && <ReturnModal order={returnOrder} onClose={() => setReturnOrder(null)} />}
 
             {/* Loading overlay */}
             {loadingDetails && (
@@ -198,14 +273,28 @@ export default function OrdersIndex({
                 </div>
             )}
 
-            {/* Toolbar: Search + Source Filters */}
+            {/* Toolbar: Search + Refresh + Source Filters */}
             <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between mb-6" dir="rtl">
-                <SearchInput 
-                    placeholder="البحث عن الطلبات (رقم، عميل، صنف)..." 
-                    value={search} 
-                    onChange={(e) => setSearch(e.target.value)} 
-                    className="w-full sm:w-80" 
-                />
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <SearchInput 
+                        placeholder="البحث عن الطلبات (رقم، عميل، صنف)..." 
+                        value={search} 
+                        onChange={(e) => setSearch(e.target.value)} 
+                        className="w-full sm:w-80" 
+                    />
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setPage(1)
+                            queryClient.invalidateQueries({ queryKey: ['orders'] })
+                            refetchOrders()
+                        }}
+                        className="p-2.5 rounded-xl border border-[#EAE8E2] bg-white hover:bg-[#FAF9F6] text-[#5C5950] transition-colors flex items-center justify-center flex-shrink-0 cursor-pointer shadow-sm"
+                        title="تحديث قائمة الطلبات"
+                    >
+                        <RefreshCw className={`w-4 h-4 ${isRefetching || isOrdersLoading ? 'animate-spin text-[#2E5A44]' : ''}`} />
+                    </button>
+                </div>
 
                 {/* Source Filter Buttons */}
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
@@ -277,7 +366,7 @@ export default function OrdersIndex({
                                         order={order}
                                         onDetails={() => openDetails(order)}
                                         onDiscount={() => setDiscountOrder(order)}
-                                        onReturn={() => openReturn(order)}
+                                        onEditOrder={() => handleEditOrder(order)}
                                         onPrint={() => printOrder(order)}
                                         onDelete={() => handleDelete(order.raw_id)}
                                     />
@@ -304,7 +393,7 @@ export default function OrdersIndex({
                                 order={order}
                                 onDetails={() => openDetails(order)}
                                 onDiscount={() => setDiscountOrder(order)}
-                                onReturn={() => openReturn(order)}
+                                onEditOrder={() => handleEditOrder(order)}
                                 onPrint={() => printOrder(order)}
                                 onDelete={() => handleDelete(order.raw_id)}
                             />

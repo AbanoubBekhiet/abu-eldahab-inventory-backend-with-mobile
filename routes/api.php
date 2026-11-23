@@ -85,6 +85,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // POS Endpoints
         Route::get('/pos', [posController::class, 'apiPos']);
+        Route::get('/pos/active-cart', [posController::class, 'apiGetActiveCart']);
         Route::post('/pos/sync-cart', [posController::class, 'apiSyncCart']);
         Route::post('/pos/clear-cart', [posController::class, 'apiClearCart']);
         Route::post('/pos/pending-carts', [posController::class, 'apiSaveCart']);
@@ -113,6 +114,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/orders/{order}', [OrdersController::class, 'apiDestroy']);
         Route::post('/orders/{order}/discount', [OrdersController::class, 'apiApplyDiscount']);
         Route::post('/orders/{order}/return', [OrdersController::class, 'apiReturnItems']);
+        Route::post('/orders/{order}/edit-in-pos', [OrdersController::class, 'apiEditInPos']);
+        Route::post('/orders/{order}/full-return', [OrdersController::class, 'apiFullReturn']);
 
         // Customers & Customer Accounts
         Route::get('/customers', [CustomersController::class, 'apiIndex']);

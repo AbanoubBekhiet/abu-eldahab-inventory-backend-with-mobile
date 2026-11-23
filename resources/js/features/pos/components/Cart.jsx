@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import CartItem from './CartItem'
-import { ShoppingBag, Trash2, User, Pause, Search, X, ChevronDown, AlertCircle, CheckCircle, Eye, EyeOff, CreditCard, Banknote } from 'lucide-react'
+import { ShoppingBag, Trash2, User, Pause, Search, X, ChevronDown, AlertCircle, CheckCircle, Eye, EyeOff, CreditCard, Banknote, RefreshCw, RotateCcw } from 'lucide-react'
 
 export default function Cart({
     items,
@@ -15,7 +15,10 @@ export default function Cart({
     customers,
     selectedCustomer,
     setSelectedCustomer,
-    isSaving = false
+    isSaving = false,
+    isLoadingCart = false,
+    editingOrder = null,
+    onFullReturnPrompt,
 }) {
     const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
     
@@ -176,12 +179,16 @@ export default function Cart({
                     {items.length > 0 && (
                         <button
                             onClick={() => {
+                                if (editingOrder) {
+                                    onFullReturnPrompt?.()
+                                    return
+                                }
                                 if (window.confirm('هل أنت متأكد من تفريغ السلة بالكامل؟')) {
                                     onClear();
                                 }
                             }}
                             className="p-1.5 rounded-lg hover:bg-[#FDEEEC] text-[#9A978F] hover:text-[#C0392B] transition-colors"
-                            title="تفريغ السلة"
+                            title={editingOrder ? "إرجاع الطلب بالكامل" : "تفريغ السلة"}
                         >
                             <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -295,13 +302,36 @@ export default function Cart({
 
             {/* ── Cart Items ── */}
             <div className="flex-1 overflow-y-auto px-3 pb-3">
-                {items.length === 0 ? (
+                {isLoadingCart ? (
+                    <div className="flex flex-col items-center justify-center h-full py-12 text-center">
+                        <RefreshCw className="w-6 h-6 text-[#2E5A44] animate-spin mb-2" />
+                        <p className="text-xs text-[#9A978F] font-semibold">جاري استرجاع السلة...</p>
+                    </div>
+                ) : items.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full py-12 text-center">
                         <div className="w-16 h-16 rounded-2xl bg-[#FAF9F6] flex items-center justify-center mb-3 border border-[#EAE8E2]">
                             <ShoppingBag className="w-8 h-8" style={{ stroke: '#B8B5AE' }} />
                         </div>
                         <p className="text-sm font-bold text-[#5C5950]">السلة فارغة حالياً</p>
                         <p className="text-xs text-[#9A978F] mt-1">اضغط على أي منتج لإضافته</p>
+
+                        {editingOrder && (
+                            <div className="mt-5 p-4 rounded-2xl bg-[#FFF8F7] border border-[#F5C2C0] text-center max-w-xs animate-[zoomIn_0.2s_ease-out]">
+                                <div className="w-9 h-9 rounded-full bg-[#FDEEEC] flex items-center justify-center text-[#C0392B] mx-auto mb-2">
+                                    <RotateCcw className="w-4 h-4" />
+                                </div>
+                                <p className="text-xs font-bold text-[#1A2D23] mb-1">تم تفريغ منتجات الطلب ({editingOrder})</p>
+                                <p className="text-[11px] text-[#7C7870] mb-3 leading-relaxed">هل ترغب في تأكيد إرجاع الطلب بالكامل وإلغائه كأن لم يكن؟</p>
+                                <button
+                                    type="button"
+                                    onClick={onFullReturnPrompt}
+                                    className="w-full py-2 px-3 rounded-xl bg-[#C0392B] hover:bg-[#A93226] text-white text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    إرجاع الطلب بالكامل
+                                </button>
+                            </div>
+                        )}
                     </div>
                 ) : (
                     <table className="w-full text-right border-collapse text-sm">
@@ -356,7 +386,7 @@ export default function Cart({
                     )}
 
                     <div className="flex flex-col gap-1.5">
-                        {/* Complete Order Button */}
+                        {/* Complete / Save Edit Order Button */}
                         <button
                             onClick={handleCompleteOrder}
                             disabled={isSaving}
@@ -367,18 +397,38 @@ export default function Cart({
                             }`}
                         >
                             <CheckCircle className="w-4 h-4" />
-                            {isSaving ? 'جاري التسجيل...' : paymentType === 'آجل' ? 'إتمام الطلب (آجل)' : 'إتمام الطلب (كاش)'}
+                            {isSaving
+                                ? 'جاري التسجيل...'
+                                : editingOrder
+                                    ? `حفظ وتعديل الطلب (${paymentType === 'آجل' ? 'آجل' : 'كاش'})`
+                                    : (paymentType === 'آجل' ? 'إتمام الطلب (آجل)' : 'إتمام الطلب (كاش)')
+                            }
                         </button>
 
-                        {/* Save Pending Cart Button */}
-                        <button
-                            onClick={handleSaveCart}
-                            disabled={isSaving}
-                            className="w-full flex items-center justify-center gap-2 py-1.5 rounded-lg font-bold text-xs transition-all duration-150 active:scale-95 bg-[#FAF9F6] border border-[#D6D4CE] text-[#5C5950] hover:bg-[#EAE8E2] disabled:opacity-60"
-                        >
-                            <Pause className={`w-3 h-3 ${isSaving ? 'animate-spin' : ''}`} />
-                            حفظ كسلة معلقة
-                        </button>
+                        {/* Save Pending Cart Button - Hidden when editing an order */}
+                        {!editingOrder && (
+                            <button
+                                onClick={handleSaveCart}
+                                disabled={isSaving}
+                                className="w-full flex items-center justify-center gap-2 py-1.5 rounded-lg font-bold text-xs transition-all duration-150 active:scale-95 bg-[#FAF9F6] border border-[#D6D4CE] text-[#5C5950] hover:bg-[#EAE8E2] disabled:opacity-60"
+                            >
+                                <Pause className={`w-3 h-3 ${isSaving ? 'animate-spin' : ''}`} />
+                                حفظ كسلة معلقة
+                            </button>
+                        )}
+
+                        {/* Full Return Order Button (when editing an existing order) */}
+                        {editingOrder && (
+                            <button
+                                type="button"
+                                onClick={onFullReturnPrompt}
+                                disabled={isSaving}
+                                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm transition-all duration-150 active:scale-95 bg-[#FFF8F7] border border-[#F5C2C0] text-[#C0392B] hover:bg-[#FDEEEC] disabled:opacity-60 cursor-pointer shadow-sm"
+                            >
+                                <RotateCcw className="w-4 h-4" />
+                                إرجاع الطلب بالكامل ({editingOrder})
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

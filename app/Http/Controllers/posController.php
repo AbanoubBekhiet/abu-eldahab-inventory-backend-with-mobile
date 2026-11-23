@@ -344,16 +344,27 @@ class posController extends Controller
             // Create Order
             $firstProduct = $request->items[0];
 
-            $order = Order::create([
-                'user_id'          => $request->customer_id,
-                'product_id'       => $firstProduct['id'],
-                'total_price'      => $request->total_price,
-                'status'           => 'completed',
-                'payment_type'     => $request->payment_type,
-                'paid_amount'      => $request->payment_type === 'آجل' ? $paidAmount : $netToPay,
-                'previous_balance' => $previousBalance,
-                'credit_used'      => $creditUsed,
-            ]);
+            $order = new Order();
+            $order->user_id          = $request->customer_id;
+            $order->product_id       = $firstProduct['id'];
+            $order->total_price      = $request->total_price;
+            $order->status           = 'completed';
+            $order->payment_type     = $request->payment_type;
+            $order->paid_amount      = $request->payment_type === 'آجل' ? $paidAmount : $netToPay;
+            $order->previous_balance = $previousBalance;
+            $order->credit_used      = $creditUsed;
+
+            if ($request->filled('original_order_id')) {
+                $order->id = intval($request->original_order_id);
+            }
+
+            if ($request->filled('original_created_at')) {
+                try {
+                    $order->created_at = \Carbon\Carbon::parse($request->original_created_at);
+                } catch (\Exception $e) {}
+            }
+
+            $order->save();
 
             // Save order items & deduct stock
             $receiptItems = [];
@@ -708,16 +719,27 @@ class posController extends Controller
             $netToPay = $totalPrice - $creditUsed;
             $firstProduct = $request->items[0];
 
-            $order = Order::create([
-                'user_id'          => $request->customer_id,
-                'product_id'       => $firstProduct['id'],
-                'total_price'      => $request->total_price,
-                'status'           => 'completed',
-                'payment_type'     => $request->payment_type,
-                'paid_amount'      => $request->payment_type === 'آجل' ? $paidAmount : $netToPay,
-                'previous_balance' => $previousBalance,
-                'credit_used'      => $creditUsed,
-            ]);
+            $order = new Order();
+            $order->user_id          = $request->customer_id;
+            $order->product_id       = $firstProduct['id'];
+            $order->total_price      = $request->total_price;
+            $order->status           = 'completed';
+            $order->payment_type     = $request->payment_type;
+            $order->paid_amount      = $request->payment_type === 'آجل' ? $paidAmount : $netToPay;
+            $order->previous_balance = $previousBalance;
+            $order->credit_used      = $creditUsed;
+
+            if ($request->filled('original_order_id')) {
+                $order->id = intval($request->original_order_id);
+            }
+
+            if ($request->filled('original_created_at')) {
+                try {
+                    $order->created_at = \Carbon\Carbon::parse($request->original_created_at);
+                } catch (\Exception $e) {}
+            }
+
+            $order->save();
 
             $receiptItems = [];
             $totalProfit = 0;
@@ -809,6 +831,21 @@ class posController extends Controller
                 'message' => 'حدث خطأ أثناء إتمام الطلب: ' . $e->getMessage()
             ], 500);
         }
+    }
+
+    /**
+     * Get active cart items and selected customer for the authenticated staff user.
+     */
+    public function apiGetActiveCart(Request $request)
+    {
+        $userId = $request->user()?->id ?? auth()->id();
+        $activeCartData = $this->getActiveCartData($userId);
+
+        return response()->json([
+            'success'        => true,
+            'activeCart'     => $activeCartData['items'],
+            'activeCustomer' => $activeCartData['customer'],
+        ]);
     }
 
     /**

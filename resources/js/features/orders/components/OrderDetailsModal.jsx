@@ -1,4 +1,4 @@
-import { X, Printer, Package, RotateCcw, Tag } from 'lucide-react'
+import { X, Printer, Package, RotateCcw, Tag, Pencil } from 'lucide-react'
 import { usePage } from '@inertiajs/react'
 
 // Helper: safely parse a number from a possibly formatted string like "3,025.00 ج.م"
@@ -37,7 +37,7 @@ export function silentPrint(html) {
     }, 500)
 }
 
-export default function OrderDetailsModal({ order, onClose, onDiscount, onReturn }) {
+export default function OrderDetailsModal({ order, onClose, onDiscount, onEditOrder, onFullReturn }) {
     const { appSettings } = usePage().props
     const handlePrint = () => {
         const printContent = buildPrintHTML(order, appSettings)
@@ -272,19 +272,25 @@ export default function OrderDetailsModal({ order, onClose, onDiscount, onReturn
                 </div>
 
                 {/* Footer actions */}
-                <div className="flex gap-2 p-4 border-t border-[#EAE8E2] flex-shrink-0">
+                <div className="flex gap-2 p-4 border-t border-[#EAE8E2] flex-shrink-0 flex-wrap">
                     <button onClick={() => { onClose(); onDiscount(order) }}
-                        className="flex-1 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border border-[#EAE8E2] hover:bg-[#F4F3EF] transition-colors"
+                        className="flex-1 min-w-[70px] py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border border-[#EAE8E2] hover:bg-[#F4F3EF] transition-colors"
                         style={{ color: '#5C5950' }}>
                         <Tag className="w-3.5 h-3.5" /> خصم
                     </button>
-                    <button onClick={() => { onClose(); onReturn(order) }}
-                        className="flex-1 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border hover:opacity-90 transition-colors"
-                        style={{ backgroundColor: '#FEF3C7', borderColor: '#FCD34D', color: '#92400E' }}>
-                        <RotateCcw className="w-3.5 h-3.5" /> مرتجع
+                    <button onClick={() => { onClose(); onEditOrder?.(order) }}
+                        className="flex-1 min-w-[90px] py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all hover:opacity-90"
+                        style={{ backgroundColor: '#EEF4F1', borderColor: '#ADCBBB', color: '#2E5A44' }}>
+                        <Pencil className="w-3.5 h-3.5" /> تعديل الطلب
+                    </button>
+                    <button onClick={() => { onClose(); onFullReturn?.(order) }}
+                        className="flex-1 min-w-[100px] py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border border-[#F5C2C0] transition-all hover:bg-[#FDEEEC]"
+                        style={{ backgroundColor: '#FFF8F7', color: '#C0392B' }}
+                        title="إرجاع الطلب بالكامل كأن لم يكن">
+                        <RotateCcw className="w-3.5 h-3.5" /> إرجاع بالكامل
                     </button>
                     <button onClick={handlePrint}
-                        className="flex-1 py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-all hover:opacity-90"
+                        className="flex-1 min-w-[70px] py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-all hover:opacity-90"
                         style={{ backgroundColor: '#2E5A44' }}>
                         <Printer className="w-3.5 h-3.5" /> طباعة
                     </button>

@@ -2,14 +2,13 @@ import { useState } from 'react'
 import { Link, router, usePage } from '@inertiajs/react'
 import OrderDetailsModal, { buildPrintHTML } from '../../orders/components/OrderDetailsModal'
 import DiscountModal from '../../orders/components/DiscountModal'
-import ReturnModal from '../../orders/components/ReturnModal'
 import OrderRow from '../../orders/components/OrderRow'
+import api from '../../../shared/services/api'
 
 export default function RecentOrders({ recentOrders = [] }) {
     const { appSettings } = usePage().props
     const [detailsOrder, setDetailsOrder] = useState(null)
     const [discountOrder, setDiscountOrder] = useState(null)
-    const [returnOrder, setReturnOrder] = useState(null)
     const [loadingDetails, setLoadingDetails] = useState(false)
 
     const fetchFull = async (order, callback) => {
@@ -34,6 +33,26 @@ export default function RecentOrders({ recentOrders = [] }) {
         })
     }
 
+    const handleEditOrder = async (order) => {
+        const orderId = order.raw_id || order.id
+        const orderLabel = order.id || `#ORD-${orderId}`
+
+        if (!window.confirm(`هل أنت متأكد من فتح الطلب (${orderLabel}) في شاشة المبيعات (POS) للتعديل؟\n\nسيتم إرجاع منتجات الطلب إلى الكاشير وإعادة ضبط الرصيد والمخزون لتتمكن من تعديل الطلب أو إعادة إنشائه من جديد.`)) {
+            return
+        }
+
+        try {
+            const res = await api.post(`/orders/${orderId}/edit-in-pos`)
+            if (res.data?.success) {
+                window.location.href = res.data.redirect_url || '/pos'
+            } else {
+                alert(res.data?.message || 'تعذر فتح الطلب للتعديل')
+            }
+        } catch (err) {
+            alert(err.response?.data?.message || 'حدث خطأ أثناء فتح الطلب للتعديل')
+        }
+    }
+
     const handleDelete = (orderId) => {
         if (confirm('هل أنت متأكد من حذف هذا الطلب؟')) {
             router.delete(`/orders/${orderId}`, { preserveScroll: true })
@@ -47,11 +66,10 @@ export default function RecentOrders({ recentOrders = [] }) {
                     order={detailsOrder}
                     onClose={() => setDetailsOrder(null)}
                     onDiscount={(o) => { setDetailsOrder(null); setDiscountOrder(o) }}
-                    onReturn={(o)   => { setDetailsOrder(null); setReturnOrder(o) }}
+                    onEditOrder={(o) => { setDetailsOrder(null); handleEditOrder(o) }}
                 />
             )}
             {discountOrder && <DiscountModal order={discountOrder} onClose={() => setDiscountOrder(null)} />}
-            {returnOrder   && <ReturnModal   order={returnOrder}   onClose={() => setReturnOrder(null)} />}
 
             <div className="rounded-2xl overflow-hidden" style={{ backgroundColor: '#FFFFFF', border: '1px solid #EAE8E2' }}>
                 {/* Header */}
@@ -93,7 +111,7 @@ export default function RecentOrders({ recentOrders = [] }) {
                                     order={order}
                                     onDetails={() => fetchFull(order, setDetailsOrder)}
                                     onDiscount={() => setDiscountOrder(order)}
-                                    onReturn={() => fetchFull(order, setReturnOrder)}
+                                    onEditOrder={() => handleEditOrder(order)}
                                     onPrint={() => handlePrint(order)}
                                     onDelete={() => handleDelete(order.raw_id)}
                                 />
@@ -110,7 +128,7 @@ export default function RecentOrders({ recentOrders = [] }) {
                             order={order}
                             onDetails={() => fetchFull(order, setDetailsOrder)}
                             onDiscount={() => setDiscountOrder(order)}
-                            onReturn={() => fetchFull(order, setReturnOrder)}
+                            onEditOrder={() => handleEditOrder(order)}
                             onPrint={() => handlePrint(order)}
                             onDelete={() => handleDelete(order.raw_id)}
                         />
