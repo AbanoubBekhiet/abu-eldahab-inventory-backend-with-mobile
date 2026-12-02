@@ -225,11 +225,11 @@ export default function NotificationsIndex() {
                                 </thead>
                                 <tbody className="divide-y divide-[#E2E0DA]">
                                     {notifications.map((n) => (
-                                        <tr key={n.id} className="hover:bg-[#FAF9F6] transition-colors">
-                                            <td className="py-3.5 px-4 font-bold text-[#1A2D23]">
+                                        <tr key={n.id} className="hover:bg-[#FAF9F6] transition-colors align-top">
+                                            <td className="py-3.5 px-4 font-bold text-[#1A2D23] min-w-[140px]">
                                                 {n.title}
                                             </td>
-                                            <td className="py-3.5 px-4 text-[#5C5950] max-w-md truncate" title={n.body}>
+                                            <td className="py-3.5 px-4 text-[#5C5950] min-w-[260px] max-w-xl whitespace-pre-wrap break-words leading-relaxed">
                                                 {n.body}
                                             </td>
                                             <td className="py-3.5 px-4">

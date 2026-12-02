@@ -581,6 +581,7 @@ class OrdersController extends Controller
                 'items.*.product_id' => 'required|exists:products,id',
                 'items.*.quantity'   => 'required|numeric|min:0',
                 'items.*.unit_price' => 'nullable|numeric|min:0',
+                'items.*.is_offer'   => 'nullable|boolean',
                 'notes'              => 'nullable|string|max:500',
             ]);
 
@@ -592,6 +593,13 @@ class OrdersController extends Controller
                 $totalPrice = 0;
                 $totalProfit = 0;
                 $totalItemsCount = 0;
+                $resolvedItems = [];
+
+                // Load saved cart offer flags as a fallback if client cached an older price
+                $hasCartOfferCol = \Illuminate\Support\Facades\Schema::hasColumn('customer_carts', 'is_offer');
+                $cartOfferFlags = $hasCartOfferCol && $userId
+                    ? \App\Models\CustomerCart::where('user_id', $userId)->pluck('is_offer', 'product_id')
+                    : collect();
 
                 // Determine if the requesting user is an admin/sub-admin (no limits apply)
                 $requestingUser = $request->user();
@@ -600,22 +608,23 @@ class OrdersController extends Controller
                     ['admin', 'sub_admin']
                 );
 
-                // Validate stock & max_app_order_quantity first
+                // Validate stock, limits, and resolve authoritative unit prices for all items
                 foreach ($request->items as $item) {
                     $product = Product::where('id', $item['product_id'])->lockForUpdate()->firstOrFail();
                     $qty = floatval($item['quantity']);
 
-                    // Only enforce max_app_order_quantity for customers
                     $activeOffer = \App\Models\Offer::where('product_id', $product->id)
                         ->where('is_active', true)
                         ->where('expires_at', '>', now())
+                        ->latest()
                         ->first();
-                        
-                    $maxAllowed = $activeOffer && $activeOffer->offer_max_quantity !== null 
-                        ? $activeOffer->offer_max_quantity 
+
+                    $maxAllowed = $activeOffer && $activeOffer->offer_max_quantity !== null
+                        ? $activeOffer->offer_max_quantity
                         : $product->max_app_order_quantity;
 
                     if (!$isAdmin && $maxAllowed !== null && $qty > $maxAllowed) {
+                        DB::rollBack();
                         return response()->json([
                             'success' => false,
                             'message' => "الكمية المطلوبة من المنتج '{$product->name}' تتجاوز الأقصى المسموح ({$maxAllowed})"
@@ -623,23 +632,36 @@ class OrdersController extends Controller
                     }
 
                     if ($product->stock < $qty) {
+                        DB::rollBack();
                         return response()->json([
                             'success' => false,
                             'message' => "الكمية المطلوبة من المنتج '{$product->name}' غير متوفرة بالمخزن، المتاح فقط {$product->stock}"
                         ], 422);
                     }
 
-                    $unitPrice = isset($item['unit_price']) ? floatval($item['unit_price']) : floatval($product->price);
-                    if ($unitPrice < floatval($product->price)) {
-                        if ($activeOffer && abs($unitPrice - floatval($activeOffer->offer_price)) < 0.01) {
-                            // Valid active offer price
-                        } else {
-                            $unitPrice = floatval($product->price);
-                        }
+                    $basePrice = floatval($product->price);
+                    $requestedUnitPrice = isset($item['unit_price']) ? floatval($item['unit_price']) : $basePrice;
+                    $isOfferItem = !empty($item['is_offer']) || !empty($cartOfferFlags->get($product->id));
+
+                    if ($activeOffer && (abs($requestedUnitPrice - floatval($activeOffer->offer_price)) < 0.01 || $isOfferItem)) {
+                        $unitPrice = floatval($activeOffer->offer_price);
+                    } elseif ($requestedUnitPrice < $basePrice) {
+                        $unitPrice = $basePrice;
+                    } else {
+                        $unitPrice = $requestedUnitPrice;
                     }
-                    $totalPrice += $unitPrice * $qty;
+
+                    $lineTotal = $unitPrice * $qty;
+                    $totalPrice += $lineTotal;
                     $totalProfit += ($unitPrice - floatval($product->cost_price)) * $qty;
                     $totalItemsCount += $qty;
+
+                    $resolvedItems[] = [
+                        'product'     => $product,
+                        'quantity'    => $qty,
+                        'unit_price'  => $unitPrice,
+                        'total_price' => $lineTotal,
+                    ];
                 }
 
                 // Enforce Region limits for app customers
@@ -647,6 +669,7 @@ class OrdersController extends Controller
                     $region = $requestingUser->profile->region;
                     if ($region) {
                         if ($region->min_order_total > 0 && $totalPrice < $region->min_order_total) {
+                            DB::rollBack();
                             return response()->json([
                                 'success' => false,
                                 'message' => "الحد الأدنى لقيمة الطلب لمنطقتك ({$region->name}) هو {$region->min_order_total} ج.م"
@@ -654,6 +677,7 @@ class OrdersController extends Controller
                         }
 
                         if ($region->min_products_count > 0 && count($request->items) < $region->min_products_count) {
+                            DB::rollBack();
                             return response()->json([
                                 'success' => false,
                                 'message' => "الحد الأدنى لعدد المنتجات لمنطقتك ({$region->name}) هو {$region->min_products_count} صنف"
@@ -662,16 +686,14 @@ class OrdersController extends Controller
                     }
                 }
 
-                $firstItem = $request->items[0];
+                $firstItem = $resolvedItems[0];
 
                 // Fetch customer's current balance to record as previous_balance
                 $previousBalance = CustomerTransaction::where('user_id', $userId)->sum('amount');
 
-                $orderLabel = '#ORD-' . str_pad(0, 4, '0', STR_PAD_LEFT); // temp, will update after create
-
                 $order = Order::create([
                     'user_id'          => $userId,
-                    'product_id'       => $firstItem['product_id'],
+                    'product_id'       => $firstItem['product']->id,
                     'total_price'      => $totalPrice,
                     'status'           => 'pending',
                     'profit'           => $totalProfit,
@@ -682,24 +704,16 @@ class OrdersController extends Controller
                     'previous_balance' => $previousBalance,
                 ]);
 
-                foreach ($request->items as $item) {
-                    $product = Product::findOrFail($item['product_id']);
-                    $qty = floatval($item['quantity']);
-                    $unitPrice = isset($item['unit_price']) ? floatval($item['unit_price']) : floatval($product->price);
-                    if ($unitPrice < floatval($product->price)) {
-                        if ($activeOffer && abs($unitPrice - floatval($activeOffer->offer_price)) < 0.01) {
-                            // Valid active offer price
-                        } else {
-                            $unitPrice = floatval($product->price);
-                        }
-                    }
+                foreach ($resolvedItems as $resolved) {
+                    $product = $resolved['product'];
+                    $qty = $resolved['quantity'];
 
                     DB::table('products_orders')->insert([
                         'order_id'    => $order->id,
                         'product_id'  => $product->id,
                         'quantity'    => $qty,
-                        'price'       => $unitPrice,
-                        'total_price' => $unitPrice * $qty,
+                        'price'       => $resolved['unit_price'],
+                        'total_price' => $resolved['total_price'],
                         'created_at'  => now(),
                         'updated_at'  => now(),
                     ]);

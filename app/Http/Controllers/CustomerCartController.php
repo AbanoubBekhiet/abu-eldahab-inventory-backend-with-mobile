@@ -37,9 +37,7 @@ class CustomerCartController extends Controller
                 $offer = $product ? $product->activeOffer : null;
                 if ($offer) {
                     $isOffer = true;
-                    $itemPrice = $hasPriceCol && $cartItem->unit_price !== null 
-                        ? floatval($cartItem->unit_price) 
-                        : floatval($offer->offer_price);
+                    $itemPrice = floatval($offer->offer_price);
                     $maxLimit = $offer->offer_max_quantity ?? ($product ? $product->max_app_order_quantity : null);
                 }
             } elseif ($hasPriceCol && $cartItem->unit_price !== null) {

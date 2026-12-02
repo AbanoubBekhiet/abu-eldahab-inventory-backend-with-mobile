@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@inertiajs/react'
 import AppLayout from '../../shared/layouts/AppLayout'
 import { SearchInput } from '../../shared/components'
@@ -10,6 +10,7 @@ import {
 import api from '../../shared/services/api'
 
 export default function Accounts({ customers: initialCustomers, globalStats: initialGlobalStats, filters: initialFilters }) {
+    const queryClient = useQueryClient()
     const [alert, setAlert] = useState(null)
     const [search, setSearch] = useState(initialFilters?.search || '')
 
@@ -42,15 +43,44 @@ export default function Accounts({ customers: initialCustomers, globalStats: ini
     }, [search])
 
     // React Query: Fetch Customer Accounts
-    const { data: accountsData, isLoading } = useQuery({
+    const { data: accountsData, isLoading, refetch: refetchAccounts } = useQuery({
         queryKey: ['customers-accounts', search],
         queryFn: async () => fetchAccounts(1),
-        placeholderData: (!search) ? {
+        placeholderData: (!search && initialCustomers) ? {
             customers: initialCustomers,
             globalStats: initialGlobalStats,
         } : undefined,
         staleTime: 0,
+        refetchOnMount: 'always',
+        refetchOnWindowFocus: 'always',
     })
+
+    // Always reload customer accounts when navigating back to this page
+    useEffect(() => {
+        const handlePageShow = (event) => {
+            if (event.persisted) {
+                window.location.reload()
+                return
+            }
+            setPage(1)
+            queryClient.invalidateQueries({ queryKey: ['customers-accounts'] })
+            refetchAccounts()
+        }
+
+        const handleFocus = () => {
+            queryClient.invalidateQueries({ queryKey: ['customers-accounts'] })
+            refetchAccounts()
+        }
+
+        refetchAccounts()
+
+        window.addEventListener('pageshow', handlePageShow)
+        window.addEventListener('focus', handleFocus)
+        return () => {
+            window.removeEventListener('pageshow', handlePageShow)
+            window.removeEventListener('focus', handleFocus)
+        }
+    }, [queryClient, refetchAccounts])
 
     // Seed allCustomers on first page
     useEffect(() => {

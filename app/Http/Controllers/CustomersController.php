@@ -484,10 +484,11 @@ class CustomersController extends Controller
         return redirect()->route('customers');
     }
 
-    public function accountsIndex(Request $request)
+    /**
+     * Compute global balance statistics across all customers.
+     */
+    private function getCustomerAccountsGlobalStats(): array
     {
-        $search = $request->input('search');
-
         $balances = \App\Models\CustomerTransaction::selectRaw('user_id, SUM(amount) as balance')
             ->groupBy('user_id')
             ->get();
@@ -506,33 +507,55 @@ class CustomersController extends Controller
             }
         }
 
-        $globalStats = [
+        return [
             'total_customers'           => User::where('role', 'customer')->count(),
             'total_debts_on_customers'  => round($totalDebtsOnCustomers, 2),
             'total_debts_for_customers' => round($totalDebtsForCustomers, 2),
             'customers_with_debt'       => $customersWithDebt,
         ];
+    }
 
-        // Paginated customer list
+    /**
+     * Build customer accounts query sorted by latest transaction activity first.
+     */
+    private function buildCustomerAccountsQuery(?string $search, array $relations)
+    {
         $query = User::where('role', 'customer')
             ->select('users.*')
-            ->with(['profile', 'transactions'])
+            ->with($relations)
             ->addSelect([
                 'abs_balance' => \App\Models\CustomerTransaction::selectRaw('ABS(COALESCE(SUM(amount), 0))')
-                    ->whereColumn('user_id', 'users.id')
+                    ->whereColumn('user_id', 'users.id'),
+                'last_transaction_at' => \App\Models\CustomerTransaction::selectRaw("COALESCE(MAX(created_at), '1971-01-01 00:00:00')")
+                    ->whereColumn('user_id', 'users.id'),
+                'last_transaction_id' => \App\Models\CustomerTransaction::selectRaw('COALESCE(MAX(id), 0)')
+                    ->whereColumn('user_id', 'users.id'),
             ]);
 
         if ($search) {
-            $query->where(function($q) use ($search) {
+            $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', '%' . $search . '%')
-                  ->orWhereHas('profile', function($pq) use ($search) {
+                  ->orWhereHas('profile', function ($pq) use ($search) {
                       $pq->where('phone_number', 'like', '%' . $search . '%')
                         ->orWhere('shop_name', 'like', '%' . $search . '%');
                   });
             });
         }
 
-        $paginator = $query->orderByDesc('abs_balance')->latest('users.id')->simplePaginate(20);
+        return $query
+            ->orderByDesc('last_transaction_at')
+            ->orderByDesc('last_transaction_id')
+            ->orderByDesc('abs_balance')
+            ->latest('users.id');
+    }
+
+    public function accountsIndex(Request $request)
+    {
+        $search = $request->input('search');
+        $globalStats = $this->getCustomerAccountsGlobalStats();
+
+        $paginator = $this->buildCustomerAccountsQuery($search, ['profile', 'transactions'])
+            ->simplePaginate(20);
 
         $customers = collect($paginator->items())->map(function($user) {
             $balance = $user->transactions->sum('amount'); // positive = owes money
@@ -1086,51 +1109,10 @@ class CustomersController extends Controller
     public function apiAccountsIndex(Request $request)
     {
         $search = $request->input('search');
+        $globalStats = $this->getCustomerAccountsGlobalStats();
 
-        $balances = \App\Models\CustomerTransaction::selectRaw('user_id, SUM(amount) as balance')
-            ->groupBy('user_id')
-            ->get();
-
-        $totalDebtsOnCustomers = 0;
-        $totalDebtsForCustomers = 0;
-        $customersWithDebt = 0;
-
-        foreach ($balances as $b) {
-            $bal = floatval($b->balance);
-            if ($bal > 0) {
-                $totalDebtsOnCustomers += $bal;
-                $customersWithDebt++;
-            } elseif ($bal < 0) {
-                $totalDebtsForCustomers += abs($bal);
-            }
-        }
-
-        $globalStats = [
-            'total_customers'           => User::where('role', 'customer')->count(),
-            'total_debts_on_customers'  => round($totalDebtsOnCustomers, 2),
-            'total_debts_for_customers' => round($totalDebtsForCustomers, 2),
-            'customers_with_debt'       => $customersWithDebt,
-        ];
-
-        $query = User::where('role', 'customer')
-            ->select('users.*')
-            ->with(['profile.region', 'transactions'])
-            ->addSelect([
-                'abs_balance' => \App\Models\CustomerTransaction::selectRaw('ABS(COALESCE(SUM(amount), 0))')
-                    ->whereColumn('user_id', 'users.id')
-            ]);
-
-        if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', '%' . $search . '%')
-                  ->orWhereHas('profile', function ($pq) use ($search) {
-                      $pq->where('phone_number', 'like', '%' . $search . '%')
-                        ->orWhere('shop_name', 'like', '%' . $search . '%');
-                  });
-            });
-        }
-
-        $paginator = $query->orderByDesc('abs_balance')->latest('users.id')->simplePaginate(20);
+        $paginator = $this->buildCustomerAccountsQuery($search, ['profile.region', 'transactions'])
+            ->simplePaginate(20);
 
         $customers = collect($paginator->items())->map(function ($user) {
             $balance = floatval($user->transactions->sum('amount'));
@@ -1345,7 +1327,7 @@ class CustomersController extends Controller
             
             $isOffer = !empty($cart->is_offer);
             $offer = $isOffer ? $product->activeOffer : null;
-            $price = $offer ? $offer->offer_price : ($cart->unit_price ?? $product->price);
+            $price = $offer ? $offer->offer_price : ($isOffer ? $product->price : ($cart->unit_price ?? $product->price));
 
             $media = $product->getFirstMedia('products');
             $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -1470,7 +1452,7 @@ class CustomersController extends Controller
 
                 $isOffer = !empty($cart->is_offer);
                 $offer = $isOffer ? $product->activeOffer : null;
-                $unitPrice = $offer ? floatval($offer->offer_price) : floatval($cart->unit_price ?? $product->price);
+                $unitPrice = $offer ? floatval($offer->offer_price) : ($isOffer ? floatval($product->price) : floatval($cart->unit_price ?? $product->price));
                 $itemTotal = $unitPrice * $qty;
                 $costPrice = floatval($product->cost_price ?? 0);
                 $itemProfit = ($unitPrice - $costPrice) * $qty;
@@ -1574,9 +1556,7 @@ class CustomersController extends Controller
             $product = $wishlist->product;
             if (!$product) return null;
 
-            $isOffer = !empty($cart->is_offer);
-            $offer = $isOffer ? $product->activeOffer : null;
-            $price = $offer ? $offer->offer_price : ($cart->unit_price ?? $product->price);
+            $price = $product->price;
 
             $media = $product->getFirstMedia('products');
             $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -1651,7 +1631,7 @@ class CustomersController extends Controller
 
                 $isOffer = !empty($cart->is_offer);
                 $offer = $isOffer ? $product->activeOffer : null;
-                $price = $offer ? floatval($offer->offer_price) : floatval($cart->unit_price ?? $product->price);
+                $price = $offer ? floatval($offer->offer_price) : ($isOffer ? floatval($product->price) : floatval($cart->unit_price ?? $product->price));
 
                 $media = $product->getFirstMedia('products');
                 $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
