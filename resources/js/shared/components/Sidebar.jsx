@@ -3,6 +3,7 @@ import {
     Package,
     ShoppingCart,
     ClipboardList,
+    ClipboardCheck,
     Users,
     Layers,
     Truck,
@@ -31,6 +32,7 @@ const navItems = [
     { name: 'السلال النشطة', icon: ShoppingCart, href: '/active-carts' },
     { name: 'الطلبات',     icon: ClipboardList,   href: '/orders' },
     { name: 'الموردين',    icon: Truck,           href: '/suppliers' },
+    { name: 'طلبات الموردين', icon: ClipboardCheck, href: '/suppliers-orders' },
     { name: 'حسابات الموردين', icon: Building2, href: '/suppliers-accounts' },
     { name: 'إدارة الموظفين', icon: ShieldCheck,   href: '/sub-admins', adminOnly: true },
     { name: 'الإحصائيات',  icon: BarChart3,       href: '/statistics', adminOnly: true },
@@ -45,7 +47,7 @@ export default function Sidebar({ collapsed, onToggle }) {
 
     const isActive = (href) => {
         if (href === '/') return url === '/'
-        return url.startsWith(href)
+        return url === href || url.startsWith(href + '/')
     }
 
     const handleLogout = async () => {

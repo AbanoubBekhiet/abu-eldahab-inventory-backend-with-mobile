@@ -154,6 +154,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/suppliers/{supplier}/received-orders', [SuppliersController::class, 'apiReceivedOrders']);
         Route::post('/suppliers/{supplier}/received-orders', [SuppliersController::class, 'apiStoreReceivedOrder']);
 
+        Route::get('/suppliers-orders', [SuppliersController::class, 'apiAllOrdersIndex']);
+        Route::get('/suppliers-orders/{order}', [SuppliersController::class, 'apiAllOrderShow']);
+        Route::put('/suppliers-orders/{order}', [SuppliersController::class, 'apiUpdateReceivedOrder']);
+        Route::delete('/suppliers-orders/{order}', [SuppliersController::class, 'apiDestroyReceivedOrder']);
+
         Route::get('/suppliers-accounts', [SuppliersController::class, 'apiAccountsIndex']);
         Route::get('/suppliers/{supplier}/account', [SuppliersController::class, 'apiAccountDetails']);
         Route::post('/suppliers/{supplier}/transaction', [SuppliersController::class, 'apiAddTransaction']);

@@ -1,6 +1,7 @@
 import ProductSearchSelect from '../../shared/components/ProductSearchSelect'
 
 import { useState, useRef, useEffect } from 'react'
+import { router } from '@inertiajs/react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Plus, Trash2, Search, X, ShoppingCart, User, Phone, MapPin, Package, CheckCircle, AlertCircle } from 'lucide-react'
 import AppLayout from '../../shared/layouts/AppLayout'
@@ -103,6 +104,8 @@ export default function ReceiveOrder({
             resetForm()
             queryClient.invalidateQueries({ queryKey: ['products'] })
             queryClient.invalidateQueries({ queryKey: ['suppliers'] })
+            queryClient.invalidateQueries({ queryKey: ['suppliers-orders'] })
+            router.visit('/suppliers-orders')
         },
         onError: (err) => {
             setErrorMessage(err.response?.data?.message || 'حدث خطأ أثناء حفظ الشحنة الواردة.')

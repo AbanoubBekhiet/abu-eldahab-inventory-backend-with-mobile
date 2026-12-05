@@ -39,6 +39,7 @@ Route::get('/customers/{customer}/orders', fn ($customer) => Inertia::render('cu
 Route::get('/categories', fn () => Inertia::render('categories/Index'))->name('categories');
 
 Route::get('/suppliers', fn () => Inertia::render('suppliers/Index'))->name('suppliers');
+Route::get('/suppliers-orders', fn () => Inertia::render('suppliers/AllSupplierOrders'))->name('suppliers.all_orders');
 Route::get('/suppliers-accounts', fn () => Inertia::render('suppliers/SupplierAccounts'))->name('suppliers.accounts');
 Route::get('/suppliers/receive', fn () => Inertia::render('suppliers/ReceiveOrder'))->name('suppliers.receive.empty');
 Route::get('/suppliers/{supplier}/receive', fn ($supplier) => Inertia::render('suppliers/ReceiveOrder', ['supplier' => $supplier]))->name('suppliers.receive');

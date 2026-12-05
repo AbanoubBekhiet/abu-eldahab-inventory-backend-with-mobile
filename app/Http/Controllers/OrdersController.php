@@ -595,12 +595,6 @@ class OrdersController extends Controller
                 $totalItemsCount = 0;
                 $resolvedItems = [];
 
-                // Load saved cart offer flags as a fallback if client cached an older price
-                $hasCartOfferCol = \Illuminate\Support\Facades\Schema::hasColumn('customer_carts', 'is_offer');
-                $cartOfferFlags = $hasCartOfferCol && $userId
-                    ? \App\Models\CustomerCart::where('user_id', $userId)->pluck('is_offer', 'product_id')
-                    : collect();
-
                 // Determine if the requesting user is an admin/sub-admin (no limits apply)
                 $requestingUser = $request->user();
                 $isAdmin = $requestingUser && in_array(
@@ -641,9 +635,8 @@ class OrdersController extends Controller
 
                     $basePrice = floatval($product->price);
                     $requestedUnitPrice = isset($item['unit_price']) ? floatval($item['unit_price']) : $basePrice;
-                    $isOfferItem = !empty($item['is_offer']) || !empty($cartOfferFlags->get($product->id));
 
-                    if ($activeOffer && (abs($requestedUnitPrice - floatval($activeOffer->offer_price)) < 0.01 || $isOfferItem)) {
+                    if ($activeOffer) {
                         $unitPrice = floatval($activeOffer->offer_price);
                     } elseif ($requestedUnitPrice < $basePrice) {
                         $unitPrice = $basePrice;

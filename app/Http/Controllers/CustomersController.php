@@ -1325,9 +1325,8 @@ class CustomersController extends Controller
             $product = $cart->product;
             if (!$product) return null;
             
-            $isOffer = !empty($cart->is_offer);
-            $offer = $isOffer ? $product->activeOffer : null;
-            $price = $offer ? $offer->offer_price : ($isOffer ? $product->price : ($cart->unit_price ?? $product->price));
+            $offer = $product->activeOffer;
+            $price = $offer ? $offer->offer_price : floatval($product->price);
 
             $media = $product->getFirstMedia('products');
             $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -1450,9 +1449,8 @@ class CustomersController extends Controller
                     ], 422);
                 }
 
-                $isOffer = !empty($cart->is_offer);
-                $offer = $isOffer ? $product->activeOffer : null;
-                $unitPrice = $offer ? floatval($offer->offer_price) : ($isOffer ? floatval($product->price) : floatval($cart->unit_price ?? $product->price));
+                $offer = $product->activeOffer;
+                $unitPrice = $offer ? floatval($offer->offer_price) : floatval($product->price);
                 $itemTotal = $unitPrice * $qty;
                 $costPrice = floatval($product->cost_price ?? 0);
                 $itemProfit = ($unitPrice - $costPrice) * $qty;
@@ -1629,9 +1627,8 @@ class CustomersController extends Controller
                 $product = $cart->product;
                 if (!$product) return null;
 
-                $isOffer = !empty($cart->is_offer);
-                $offer = $isOffer ? $product->activeOffer : null;
-                $price = $offer ? floatval($offer->offer_price) : ($isOffer ? floatval($product->price) : floatval($cart->unit_price ?? $product->price));
+                $offer = $product->activeOffer;
+                $price = $offer ? floatval($offer->offer_price) : floatval($product->price);
 
                 $media = $product->getFirstMedia('products');
                 $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -1644,7 +1641,7 @@ class CustomersController extends Controller
                     'name' => $product->name,
                     'price' => $price,
                     'original_price' => floatval($product->price),
-                    'has_offer' => $isOffer && $offer !== null,
+                    'has_offer' => $offer !== null,
                     'image_url' => $imageUrl,
                     'quantity' => $cart->quantity,
                     'unit' => $product->unit,

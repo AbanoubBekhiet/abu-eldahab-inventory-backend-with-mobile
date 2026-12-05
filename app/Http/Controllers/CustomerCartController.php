@@ -33,14 +33,12 @@ class CustomerCartController extends Controller
             $itemPrice = $product ? floatval($product->price) : 0;
             $maxLimit = $product ? $product->max_app_order_quantity : null;
 
-            if ($hasOfferCol && !empty($cartItem->is_offer)) {
-                $offer = $product ? $product->activeOffer : null;
-                if ($offer) {
-                    $isOffer = true;
-                    $itemPrice = floatval($offer->offer_price);
-                    $maxLimit = $offer->offer_max_quantity ?? ($product ? $product->max_app_order_quantity : null);
-                }
-            } elseif ($hasPriceCol && $cartItem->unit_price !== null) {
+            $offer = $product ? $product->activeOffer : null;
+            if ($offer) {
+                $isOffer = true;
+                $itemPrice = floatval($offer->offer_price);
+                $maxLimit = $offer->offer_max_quantity ?? ($product ? $product->max_app_order_quantity : null);
+            } elseif ($hasPriceCol && $cartItem->unit_price !== null && empty($cartItem->is_offer)) {
                 $itemPrice = floatval($cartItem->unit_price);
             }
 
@@ -102,12 +100,11 @@ class CustomerCartController extends Controller
 
             $cartItem->quantity = $newQuantity;
 
-            // Determine if item was added as an offer
+            // Always apply active offer price whenever an active offer exists on the product
             $activeOffer = $product->activeOffer;
-            $hasActiveOffer = $isOffer && $activeOffer !== null;
+            $hasActiveOffer = $activeOffer !== null;
 
             if (\Illuminate\Support\Facades\Schema::hasColumn('customer_carts', 'is_offer')) {
-                // If it's explicitly an offer, set true; if explicitly from search/regular, set false
                 $cartItem->is_offer = $hasActiveOffer;
             }
 

@@ -887,4 +887,260 @@ class SuppliersController extends Controller
             return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء تسجيل المعاملة'], 500);
         }
     }
+
+    /**
+     * Format a ReceivedOrder consistently for the all-supplier-orders index, details modal, and print view.
+     */
+    private function formatReceivedOrder(ReceivedOrder $order, bool $withProducts = true): array
+    {
+        $paymentTypeRaw = $order->payment_type ?? 'cash';
+        $paymentLabel = $paymentTypeRaw === 'credit' ? 'آجل' : 'كاش';
+
+        $base = [
+            'id'               => '#SUP-' . str_pad($order->id, 4, '0', STR_PAD_LEFT),
+            'raw_id'           => $order->id,
+            'supplier_id'      => $order->supplier_id,
+            'supplier'         => $order->supplier?->name ?? 'مورد غير معروف',
+            'supplier_phone'   => $order->supplier?->phone ?? '',
+            'supplier_address' => $order->supplier?->address ?? '',
+            'supplier_contact' => $order->supplier?->contact_name ?? '',
+            'items'            => $order->items->count(),
+            'total'            => number_format(floatval($order->total_price), 2) . ' ج.م',
+            'total_amount'     => floatval($order->total_price),
+            'payment_type'     => $paymentLabel,
+            'payment_type_raw' => $paymentTypeRaw,
+            'paid_amount'      => $paymentTypeRaw === 'credit' ? 0.0 : floatval($order->total_price),
+            'date'             => $order->created_at ? $order->created_at->locale('ar')->translatedFormat('j F Y g:i a') : '—',
+            'notes'            => $order->notes ?? '',
+        ];
+
+        if ($withProducts) {
+            $base['products'] = $order->items->map(function ($item) {
+                $product = $item->product;
+                $media = $product ? $product->getFirstMedia('products') : null;
+                $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
+
+                return [
+                    'id'          => $item->product_id,
+                    'item_id'     => $item->id,
+                    'name'        => $product?->name ?? 'منتج محذوف',
+                    'unit'        => $product?->unit ?? '',
+                    'image_url'   => $imageUrl,
+                    'quantity'    => floatval($item->quantity),
+                    'price'       => floatval($item->price),
+                    'total_price' => floatval($item->total_price),
+                ];
+            })->values()->toArray();
+        }
+
+        return $base;
+    }
+
+    /**
+     * API: Paginated list of all supplier received orders across all suppliers.
+     */
+    public function apiAllOrdersIndex(Request $request)
+    {
+        $search = trim((string) $request->input('search', ''));
+        $paymentType = $request->input('payment_type', 'all');
+        $supplierId = $request->input('supplier_id', 'all');
+
+        $query = ReceivedOrder::with(['supplier', 'items.product.media'])
+            ->latest()
+            ->orderByDesc('id');
+
+        if ($paymentType && $paymentType !== 'all' && in_array($paymentType, ['cash', 'credit'], true)) {
+            $query->where('payment_type', $paymentType);
+        }
+
+        if ($supplierId && $supplierId !== 'all') {
+            $query->where('supplier_id', intval($supplierId));
+        }
+
+        if ($search !== '') {
+            $numericSearch = ltrim(preg_replace('/^#?(SUP-)?/i', '', $search), '0');
+            $query->where(function ($q) use ($search, $numericSearch) {
+                $q->where('id', 'like', '%' . $search . '%')
+                  ->orWhere('notes', 'like', '%' . $search . '%')
+                  ->orWhereHas('supplier', function ($sq) use ($search) {
+                      $sq->where('name', 'like', '%' . $search . '%')
+                         ->orWhere('phone', 'like', '%' . $search . '%');
+                  })
+                  ->orWhereHas('items.product', function ($pq) use ($search) {
+                      $pq->where('name', 'like', '%' . $search . '%');
+                  });
+
+                if ($numericSearch !== '' && ctype_digit($numericSearch)) {
+                    $q->orWhere('id', intval($numericSearch));
+                }
+            });
+        }
+
+        $paginator = $query->simplePaginate(15);
+        $orders = collect($paginator->items())->map(fn ($o) => $this->formatReceivedOrder($o, true));
+
+        $suppliers = Supplier::orderBy('name')->get(['id', 'name']);
+
+        return response()->json([
+            'orders' => [
+                'data'         => $orders,
+                'next_page'    => $paginator->hasMorePages() ? $paginator->currentPage() + 1 : null,
+                'current_page' => $paginator->currentPage(),
+            ],
+            'suppliers' => $suppliers,
+        ]);
+    }
+
+    /**
+     * API: Full details for a single supplier received order.
+     */
+    public function apiAllOrderShow($id)
+    {
+        $order = ReceivedOrder::with(['supplier', 'items.product.media'])->findOrFail($id);
+
+        return response()->json([
+            'order' => $this->formatReceivedOrder($order, true),
+        ]);
+    }
+
+    /**
+     * API: Update a supplier received order and atomically re-sync stock & supplier transactions.
+     */
+    public function apiUpdateReceivedOrder(Request $request, $id)
+    {
+        $data = $request->validate([
+            'supplier_id'        => 'required|exists:suppliers,id',
+            'notes'              => 'nullable|string|max:1000',
+            'payment_type'       => 'required|in:cash,credit',
+            'items'              => 'required|array|min:1',
+            'items.*.product_id' => 'required|exists:products,id',
+            'items.*.quantity'   => 'required|numeric|gt:0',
+            'items.*.price'      => 'required|numeric|min:0',
+        ]);
+
+        DB::beginTransaction();
+        try {
+            $order = ReceivedOrder::with('items')->lockForUpdate()->findOrFail($id);
+
+            // Reverse previous stock additions
+            foreach ($order->items as $oldItem) {
+                $oldProduct = Product::where('id', $oldItem->product_id)->lockForUpdate()->first();
+                if ($oldProduct) {
+                    $restoredStock = max(0, floatval($oldProduct->stock) - floatval($oldItem->quantity));
+                    $oldProduct->update([
+                        'stock' => $restoredStock,
+                        'is_available_on_app' => $restoredStock > 0 ? $oldProduct->is_available_on_app : false,
+                    ]);
+                }
+            }
+
+            // Clear old items & financial transactions
+            SupplierTransaction::where('received_order_id', $order->id)->delete();
+            $order->items()->delete();
+
+            // Apply updated items & totals
+            $totalPrice = 0;
+            foreach ($data['items'] as $item) {
+                $totalPrice += floatval($item['quantity']) * floatval($item['price']);
+            }
+
+            $order->update([
+                'supplier_id'  => intval($data['supplier_id']),
+                'total_price'  => $totalPrice,
+                'notes'        => $data['notes'] ?? null,
+                'payment_type' => $data['payment_type'],
+            ]);
+
+            foreach ($data['items'] as $item) {
+                $qty = floatval($item['quantity']);
+                $price = floatval($item['price']);
+
+                ReceivedOrderItem::create([
+                    'received_order_id' => $order->id,
+                    'product_id'        => $item['product_id'],
+                    'quantity'          => $qty,
+                    'price'             => $price,
+                    'total_price'       => $qty * $price,
+                ]);
+
+                $product = Product::where('id', $item['product_id'])->lockForUpdate()->first();
+                if ($product) {
+                    $product->increment('stock', $qty);
+                    $updateData = ['cost_price' => $price];
+                    if ($product->stock > 0 && !$product->is_available_on_app) {
+                        $updateData['is_available_on_app'] = true;
+                    }
+                    if ($product->price < $price) {
+                        $updateData['price'] = $price;
+                    }
+                    $product->update($updateData);
+                }
+            }
+
+            if ($data['payment_type'] === 'credit') {
+                SupplierTransaction::create([
+                    'supplier_id'       => intval($data['supplier_id']),
+                    'received_order_id' => $order->id,
+                    'amount'            => $totalPrice,
+                    'description'       => 'فاتورة شراء آجل #' . $order->id,
+                ]);
+            }
+
+            DB::commit();
+
+            $order->load(['supplier', 'items.product.media']);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'تم تعديل طلب المورد وتحديث المخزون والحسابات بنجاح!',
+                'order'   => $this->formatReceivedOrder($order, true),
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error("Failed to update received order {$id}: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'حدث خطأ أثناء تعديل طلب المورد: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * API: Delete a supplier received order and reverse its stock and supplier transaction.
+     */
+    public function apiDestroyReceivedOrder($id)
+    {
+        DB::beginTransaction();
+        try {
+            $order = ReceivedOrder::with('items')->lockForUpdate()->findOrFail($id);
+
+            foreach ($order->items as $item) {
+                $product = Product::where('id', $item->product_id)->lockForUpdate()->first();
+                if ($product) {
+                    $newStock = max(0, floatval($product->stock) - floatval($item->quantity));
+                    $product->update([
+                        'stock' => $newStock,
+                        'is_available_on_app' => $newStock > 0 ? $product->is_available_on_app : false,
+                    ]);
+                }
+            }
+
+            SupplierTransaction::where('received_order_id', $order->id)->delete();
+            $order->items()->delete();
+            $order->delete();
+
+            DB::commit();
+            return response()->json([
+                'success' => true,
+                'message' => 'تم حذف طلب المورد وتحديث المخزون وحساب المورد بنجاح!',
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error("Failed to delete received order {$id}: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'حدث خطأ أثناء حذف طلب المورد.',
+            ], 500);
+        }
+    }
 }
