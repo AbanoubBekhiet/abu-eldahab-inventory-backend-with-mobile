@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\Category;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use App\Imports\SimpleArrayImport;
 use Maatwebsite\Excel\Facades\Excel;
@@ -168,14 +169,19 @@ class CustomersController extends Controller
             'shop_name' => 'required|string|max:255',
             'category_of_place' => 'nullable|string|max:255',
             'region_id' => 'nullable|exists:regions,id',
+            'password' => 'nullable|string|min:6|max:255',
         ]);
 
         DB::beginTransaction();
         try {
-            $user->update([
+            $userData = [
                 'name' => $request->name,
                 'email' => $request->email,
-            ]);
+            ];
+            if ($request->filled('password')) {
+                $userData['password'] = Hash::make($request->password);
+            }
+            $user->update($userData);
 
             $profile = Profile::updateOrCreate(
                 ['user_id' => $user->id],
@@ -795,6 +801,7 @@ class CustomersController extends Controller
             'latitude'          => 'nullable|numeric',
             'longitude'         => 'nullable|numeric',
             'location_url'      => 'nullable|string',
+            'password'          => 'nullable|string|min:6|max:255',
         ]);
 
         $latitude = $request->filled('latitude') ? floatval($request->latitude) : null;
@@ -858,6 +865,7 @@ class CustomersController extends Controller
             'latitude'          => 'nullable|numeric',
             'longitude'         => 'nullable|numeric',
             'location_url'      => 'nullable|string',
+            'password'          => 'nullable|string|min:6|max:255',
         ]);
 
         $latitude = $request->filled('latitude') ? floatval($request->latitude) : null;
@@ -876,6 +884,9 @@ class CustomersController extends Controller
             $userData = ['name' => $request->name];
             if ($request->has('email')) {
                 $userData['email'] = $request->filled('email') ? $request->email : null;
+            }
+            if ($request->filled('password')) {
+                $userData['password'] = Hash::make($request->password);
             }
             $user->update($userData);
 
@@ -1629,23 +1640,27 @@ class CustomersController extends Controller
 
                 $offer = $product->activeOffer;
                 $price = $offer ? floatval($offer->offer_price) : floatval($product->price);
+                $costPrice = floatval($product->cost_price ?? 0);
 
                 $media = $product->getFirstMedia('products');
                 $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
 
                 $quantity = floatval($cart->quantity);
                 $subtotal = round($price * $quantity, 2);
+                $profit = round(($price - $costPrice) * $quantity, 2);
 
                 return [
                     'id' => $product->id,
                     'name' => $product->name,
                     'price' => $price,
+                    'cost_price' => $costPrice,
                     'original_price' => floatval($product->price),
                     'has_offer' => $offer !== null,
                     'image_url' => $imageUrl,
                     'quantity' => $cart->quantity,
                     'unit' => $product->unit,
                     'subtotal' => $subtotal,
+                    'profit' => $profit,
                 ];
             })->filter()->values();
 
@@ -1655,6 +1670,10 @@ class CustomersController extends Controller
 
             $totalPrice = round($items->sum(function($item) {
                 return floatval($item['subtotal']);
+            }), 2);
+
+            $totalProfit = round($items->sum(function($item) {
+                return floatval($item['profit']);
             }), 2);
 
             // Region limits calculation
@@ -1700,6 +1719,7 @@ class CustomersController extends Controller
                 'items_count' => $items->count(),
                 'total_quantity' => $totalQuantity,
                 'total_price' => $totalPrice,
+                'total_profit' => $totalProfit,
                 'items' => $items,
             ];
         })->filter(fn($c) => $c['items_count'] > 0)->values();

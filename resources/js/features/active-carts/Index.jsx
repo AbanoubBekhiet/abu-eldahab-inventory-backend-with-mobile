@@ -20,7 +20,8 @@ import {
     CheckCircle2,
     AlertCircle,
     Check,
-    MessageCircle
+    MessageCircle,
+    TrendingUp
 } from 'lucide-react'
 import api from '../../shared/services/api'
 
@@ -162,6 +163,7 @@ export default function ActiveCartsIndex() {
                         id: variables.product.id,
                         name: variables.product.name,
                         price: effectivePrice,
+                        cost_price: parseFloat(variables.product.cost_price) || 0,
                         original_price: variables.product.price,
                         has_offer: !!variables.product.active_offer,
                         image_url: variables.product.image_url,
@@ -266,6 +268,12 @@ export default function ActiveCartsIndex() {
     const modalItemsCount = modalItems.length
     const modalTotalQuantity = modalItems.reduce((acc, it) => acc + (parseFloat(it.quantity) || 0), 0)
     const modalTotalPrice = modalItems.reduce((acc, it) => acc + ((parseFloat(it.price) || 0) * (parseFloat(it.quantity) || 0)), 0)
+    const modalTotalProfit = modalItems.reduce((acc, it) => {
+        const qty = parseFloat(it.quantity) || 0
+        const unitPrice = parseFloat(it.price) || 0
+        const costPrice = parseFloat(it.cost_price) || 0
+        return acc + ((unitPrice - costPrice) * qty)
+    }, 0)
 
     // Modal region limit progress
     const modalMinTotal = viewingCart?.region_limits?.min_order_total || 0
@@ -290,7 +298,7 @@ export default function ActiveCartsIndex() {
                         <div className="text-xs text-[#7C7870] font-medium flex items-center gap-2 self-end sm:self-center">
                             <span>إجمالي السلال المعروضة:</span>
                             <span className="font-bold text-[#2E5A44] px-2.5 py-1 rounded-full bg-[#EEF4F1] border border-[#D5E3DB]">
-                                {activeCarts.length}
+                                {cartsData?.total_count ?? counts.all}
                             </span>
                         </div>
                     </div>
@@ -930,6 +938,21 @@ export default function ActiveCartsIndex() {
                                             {checkoutCartMutation.isPending ? 'جاري الإتمام...' : 'إتمام وتأكيد الطلب'}
                                         </button>
                                     </div>
+                                </div>
+
+                                {/* Order Profit Summary at the very bottom */}
+                                <div className={`mt-2.5 px-4 py-2.5 rounded-xl border flex items-center justify-between ${
+                                    modalTotalProfit >= 0
+                                        ? 'bg-[#EAF6EE] border-[#B7E1C5] text-[#2E5A44]'
+                                        : 'bg-[#FDEEEC] border-[#F5C2C0] text-[#C0392B]'
+                                }`}>
+                                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
+                                        <TrendingUp className="w-4 h-4 flex-shrink-0" />
+                                        <span>مكسب الطلب المتوقع (الفوائد):</span>
+                                    </div>
+                                    <span className="text-sm sm:text-base font-black">
+                                        {formatCurrency(modalTotalProfit)} ج.م
+                                    </span>
                                 </div>
                             </div>
                         </div>

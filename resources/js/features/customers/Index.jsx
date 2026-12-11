@@ -3,14 +3,21 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { router } from '@inertiajs/react'
 import AppLayout from '../../shared/layouts/AppLayout'
 import { SearchInput, Button, Badge } from '../../shared/components'
-import { Plus, Mail, Phone, MapPin, Store, Tag, X, Edit2, Trash2, UploadCloud, Info, Eye, Download, Printer, ChevronDown } from 'lucide-react'
+import { Plus, Mail, Phone, MapPin, Store, Tag, X, Edit2, Trash2, UploadCloud, Info, Eye, EyeOff, Lock, Download, Printer, ChevronDown } from 'lucide-react'
 import api from '../../shared/services/api'
 
 export default function CustomersIndex({ customers: initialCustomers, filters: initialFilters }) {
     const queryClient = useQueryClient()
     const [alert, setAlert] = useState(null)
     const [search, setSearch] = useState(initialFilters?.search || '')
-    const [sourceFilter, setSourceFilter] = useState(initialFilters?.source || 'all')
+    const [sourceFilter, setSourceFilter] = useState(() => {
+        if (initialFilters?.source) return initialFilters.source
+        if (typeof window !== 'undefined') {
+            const urlSource = new URLSearchParams(window.location.search).get('source')
+            if (urlSource === 'app' || urlSource === 'all') return urlSource
+        }
+        return 'all'
+    })
     const [isAddOpen, setIsAddOpen] = useState(false)
     const [editingCustomer, setEditingCustomer] = useState(null)
     const [viewingCustomer, setViewingCustomer] = useState(null)
@@ -27,7 +34,9 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
         shop_name: '',
         category_of_place: '',
         region_id: '',
+        password: '',
     })
+    const [showEditPassword, setShowEditPassword] = useState(false)
     const [formErrors, setFormErrors] = useState({})
 
     // Infinite scroll page state
@@ -44,7 +53,7 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
     // Reset pagination when search or sourceFilter changes
     useEffect(() => {
         setAllCustomers([])
-        setHasMore(true)
+        setHasMore(false)
         setPage(1)
     }, [search, sourceFilter])
 
@@ -63,7 +72,7 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
     const { data: customersData, isLoading: isCustomersLoading } = useQuery({
         queryKey: ['customers', search, sourceFilter],
         queryFn: async () => fetchCustomers(1),
-        placeholderData: (!search && sourceFilter === 'all') ? {
+        placeholderData: (!search && sourceFilter === 'all' && initialCustomers) ? {
             customers: initialCustomers,
         } : undefined,
         staleTime: 0,
@@ -78,28 +87,33 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
         setPage(1)
     }, [customersData])
 
-    // Infinite scroll observer
+    // Infinite scroll observer (re-attaches whenever list mounts or pagination state updates)
     useEffect(() => {
-        if (!loadMoreRef.current) return
+        const sentinel = loadMoreRef.current
+        if (!sentinel || !hasMore || isLoadingMore || isCustomersLoading) return
+
         const observer = new IntersectionObserver(
             (entries) => {
-                if (entries[0].isIntersecting && hasMore && !isLoadingMore && !isCustomersLoading) {
+                if (entries[0].isIntersecting) {
                     const nextPage = page + 1
                     setIsLoadingMore(true)
                     fetchCustomers(nextPage).then(res => {
                         const more = res.customers?.data || res.data || []
-                        setAllCustomers(prev => [...prev, ...more])
+                        setAllCustomers(prev => {
+                            const existingIds = new Set(prev.map(c => c.id))
+                            return [...prev, ...more.filter(c => !existingIds.has(c.id))]
+                        })
                         setHasMore(!!(res.customers?.next_page_url || res.customers?.next_page))
                         setPage(nextPage)
                         setIsLoadingMore(false)
                     }).catch(() => setIsLoadingMore(false))
                 }
             },
-            { threshold: 0.1 }
+            { threshold: 0.1, rootMargin: '150px' }
         )
-        observer.observe(loadMoreRef.current)
+        observer.observe(sentinel)
         return () => observer.disconnect()
-    }, [hasMore, isLoadingMore, isCustomersLoading, page, fetchCustomers])
+    }, [hasMore, isLoadingMore, isCustomersLoading, page, fetchCustomers, allCustomers.length])
 
     const loadedCustomers = allCustomers
 
@@ -125,7 +139,7 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
         onSuccess: (data) => {
             setAlert({ type: 'success', message: data.message || 'تم إضافة العميل بنجاح!' })
             setIsAddOpen(false)
-            setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '' })
+            setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '', password: '' })
             queryClient.invalidateQueries({ queryKey: ['customers'] })
         },
         onError: (err) => {
@@ -147,7 +161,8 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
         onSuccess: (data) => {
             setAlert({ type: 'success', message: data.message || 'تم تحديث بيانات العميل بنجاح!' })
             setEditingCustomer(null)
-            setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '' })
+            setShowEditPassword(false)
+            setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '', password: '' })
             queryClient.invalidateQueries({ queryKey: ['customers'] })
         },
         onError: (err) => {
@@ -194,12 +209,13 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
 
     const openAddModal = () => {
         setFormErrors({})
-        setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '' })
+        setFormData({ name: '', email: '', phone_number: '', address: '', shop_name: '', category_of_place: '', region_id: '', password: '' })
         setIsAddOpen(true)
     }
 
     const openEditModal = (cust) => {
         setFormErrors({})
+        setShowEditPassword(false)
         setEditingCustomer(cust)
         setFormData({
             name: cust.name || '',
@@ -209,6 +225,7 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
             shop_name: (cust.shop_name === '—' || !cust.shop_name) ? '' : cust.shop_name,
             category_of_place: (cust.category_of_place === '—' || !cust.category_of_place) ? '' : cust.category_of_place,
             region_id: cust.region_id ? String(cust.region_id) : '',
+            password: '',
         })
     }
 
@@ -221,7 +238,11 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
     const handleUpdateSubmit = (e) => {
         e.preventDefault()
         setFormErrors({})
-        updateMutation.mutate({ id: editingCustomer.id, payload: formData })
+        const payload = { ...formData }
+        if (!payload.password || !payload.password.trim()) {
+            delete payload.password
+        }
+        updateMutation.mutate({ id: editingCustomer.id, payload })
     }
 
     const handleDelete = (id) => {
@@ -740,6 +761,33 @@ export default function CustomersIndex({ customers: initialCustomers, filters: i
                                         className="w-full px-3 py-2 border border-[#EAE8E2] rounded-xl text-sm focus:outline-none focus:border-[#2E5A44]"
                                     />
                                     {formErrors.category_of_place && <p className="text-xs text-red-500">{formErrors.category_of_place}</p>}
+                                </div>
+
+                                <div className="space-y-1 text-right">
+                                    <label className="text-xs font-bold text-[#7C7870] flex items-center gap-1">
+                                        <Lock className="w-3.5 h-3.5 text-[#2E5A44]" />
+                                        <span>كلمة سر جديدة للعميل (اختياري)</span>
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            type={showEditPassword ? 'text' : 'password'}
+                                            placeholder="أدخل كلمة سر جديدة (6 أحرف على الأقل) أو اتركه فارغاً"
+                                            value={formData.password || ''}
+                                            onChange={e => setFormData({ ...formData, password: e.target.value })}
+                                            minLength={6}
+                                            autoComplete="new-password"
+                                            className="w-full px-3 py-2 pl-10 border border-[#EAE8E2] rounded-xl text-sm focus:outline-none focus:border-[#2E5A44]"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowEditPassword(prev => !prev)}
+                                            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9A978F] hover:text-[#1A2D23]"
+                                            tabIndex={-1}
+                                        >
+                                            {showEditPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                        </button>
+                                    </div>
+                                    {formErrors.password && <p className="text-xs text-red-500">{formErrors.password}</p>}
                                 </div>
 
                                 <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#FAF9F6]">

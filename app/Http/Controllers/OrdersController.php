@@ -299,11 +299,13 @@ class OrdersController extends Controller
     {
         $status = $order->status ?? 'pending';
         $statusLabels = [
-            'pending'   => 'قيد الانتظار',
-            'shipped'   => 'تم الشحن',
-            'completed' => 'تم التأكيد',
-            'confirmed' => 'تم التأكيد',
-            'cancelled' => 'ملغي',
+            'pending'    => 'قيد الانتظار',
+            'confirmed'  => 'تم التأكيد',
+            'completed'  => 'تم التأكيد',
+            'processing' => 'جاري التحضير',
+            'shipped'    => 'تم الشحن',
+            'delivered'  => 'تم التوصيل',
+            'cancelled'  => 'ملغي',
         ];
 
         $base = [
@@ -381,7 +383,11 @@ class OrdersController extends Controller
         }
 
         if ($request->filled('status') && $request->status !== 'all') {
-            $query->where('status', $request->status);
+            if ($request->status === 'confirmed') {
+                $query->whereIn('status', ['confirmed', 'completed']);
+            } else {
+                $query->where('status', $request->status);
+            }
         }
 
         if ($source && $source !== 'all') {
@@ -777,7 +783,12 @@ class OrdersController extends Controller
         $order = Order::findOrFail($id);
         try {
             $order->update(['status' => $request->status]);
-            return response()->json(['success' => true, 'message' => 'تم تحديث حالة الطلب بنجاح!']);
+            $order->load(['user.profile', 'products', 'returns']);
+            return response()->json([
+                'success' => true,
+                'message' => 'تم تحديث حالة الطلب بنجاح!',
+                'order'   => $this->formatOrder($order, true),
+            ]);
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'حدث خطأ أثناء تحديث الطلب.'], 500);
         }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Models\Notification;
 use App\Models\Offer;
 use App\Models\Product;
 use App\Models\User;
@@ -224,11 +225,31 @@ class OffersController extends Controller
     }
 
     /**
-     * Send push notification to all customers about a new offer
+     * Store in-app broadcast notification and send push notification to all customers about a new offer
      */
     private function notifyCustomersAboutOffer(Product $product, Offer $offer): void
     {
         try {
+            $discountPct = $offer->original_price > 0
+                ? round((1 - $offer->offer_price / $offer->original_price) * 100)
+                : 0;
+
+            $title = '🔥 عرض جديد من أبو الدهب!';
+            $body  = "خصم {$discountPct}% على {$product->name} - السعر الجديد {$offer->offer_price} ج.م بدلاً من {$offer->original_price} ج.م";
+
+            $notification = Notification::create([
+                'title'   => $title,
+                'body'    => $body,
+                'type'    => 'offer',
+                'user_id' => null,
+                'sent_by' => $offer->created_by ?? auth()->id() ?? 1,
+                'data'    => [
+                    'type'       => 'new_offer',
+                    'offer_id'   => (string) $offer->id,
+                    'product_id' => (string) $product->id,
+                ],
+            ]);
+
             $customerTokens = User::where('role', 'customer')
                 ->whereNotNull('fcm_token')
                 ->where('fcm_token', '!=', '')
@@ -239,17 +260,11 @@ class OffersController extends Controller
                 return;
             }
 
-            $discountPct = $offer->original_price > 0
-                ? round((1 - $offer->offer_price / $offer->original_price) * 100)
-                : 0;
-
-            $title = '🔥 عرض جديد من أبو الدهب!';
-            $body  = "خصم {$discountPct}% على {$product->name} - السعر الجديد {$offer->offer_price} ج.م بدلاً من {$offer->original_price} ج.م";
-
             FcmService::sendToMultiple($customerTokens, $title, $body, [
-                'type'       => 'new_offer',
-                'offer_id'   => (string) $offer->id,
-                'product_id' => (string) $product->id,
+                'type'            => 'new_offer',
+                'offer_id'        => (string) $offer->id,
+                'product_id'      => (string) $product->id,
+                'notification_id' => (string) $notification->id,
             ]);
         } catch (\Exception $e) {
             \Log::error('Failed to send offer notification: ' . $e->getMessage());
