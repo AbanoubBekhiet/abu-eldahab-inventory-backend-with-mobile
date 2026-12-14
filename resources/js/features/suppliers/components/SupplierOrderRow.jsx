@@ -15,8 +15,8 @@ export default function SupplierOrderRow({ order, onDelete, onDetails, onEdit, o
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                 dir="rtl"
             >
-                <td className="px-6 py-4 text-right">
-                    <div className="flex flex-col gap-1">
+                <td className="px-6 py-1.5 text-right">
+                    <div className="flex flex-col gap-0.5">
                         <span className="text-sm font-semibold" style={{ color: '#2E5A44' }}>{order.id}</span>
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full w-fit"
                             style={{ backgroundColor: '#EEF4F1', color: '#2E5A44', border: '1px solid #ADCBBB' }}>
@@ -25,9 +25,9 @@ export default function SupplierOrderRow({ order, onDelete, onDetails, onEdit, o
                         </span>
                     </div>
                 </td>
-                <td className="px-6 py-4 text-right">
-                    <div className="flex items-center gap-3 justify-start">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
+                <td className="px-6 py-1.5 text-right">
+                    <div className="flex items-center gap-2.5 justify-start">
+                        <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
                             style={{ background: 'linear-gradient(135deg, #D5E6DC, #ADCBBB)', color: '#1A2D23' }}>
                             {(order.supplier || 'م').charAt(0)}
                         </div>
@@ -39,33 +39,33 @@ export default function SupplierOrderRow({ order, onDelete, onDetails, onEdit, o
                         </div>
                     </div>
                 </td>
-                <td className="px-6 py-4 text-sm text-right" style={{ color: '#7C7870' }}>{order.items} منتجات</td>
-                <td className="px-6 py-4 text-right">
+                <td className="px-6 py-1.5 text-sm text-right" style={{ color: '#7C7870' }}>{order.items} منتجات</td>
+                <td className="px-6 py-1.5 text-right">
                     <span className="text-sm font-bold" style={{ color: '#1A2D23' }}>{order.total}</span>
                 </td>
-                <td className="px-6 py-4 text-sm text-right" style={{ color: '#B8B5AE' }}>{order.date}</td>
-                <td className="px-6 py-4 text-right">
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-lg border" style={{ backgroundColor: paymentBadge.bg, color: paymentBadge.color, borderColor: paymentBadge.border }}>
+                <td className="px-6 py-1.5 text-sm text-right" style={{ color: '#B8B5AE' }}>{order.date}</td>
+                <td className="px-6 py-1.5 text-right">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg border" style={{ backgroundColor: paymentBadge.bg, color: paymentBadge.color, borderColor: paymentBadge.border }}>
                         {paymentBadge.label}
                     </span>
                 </td>
-                <td className="px-6 py-4 text-left">
+                <td className="px-6 py-1.5 text-left">
                     <div className="flex items-center gap-1 justify-end">
                         <button onClick={onDetails} title="تفاصيل الطلب"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1]">
                             <Eye className="w-4 h-4" style={{ color: '#2E5A44' }} />
                         </button>
                         <button onClick={() => onEdit?.(order)} title="تعديل طلب المورد"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1] text-[#2E5A44]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1] text-[#2E5A44]">
                             <Pencil className="w-4 h-4" />
                         </button>
                         <button onClick={onPrint} title="طباعة"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1]">
                             <Printer className="w-4 h-4" style={{ color: '#7C7870' }} />
                         </button>
                         {onDelete && (
                             <button onClick={onDelete} title="حذف الطلب"
-                                className="p-1.5 rounded-lg transition-colors hover:bg-[#FDEEEC] hover:text-[#C0392B]">
+                                className="p-1 rounded-lg transition-colors hover:bg-[#FDEEEC] hover:text-[#C0392B]">
                                 <Trash2 className="w-4 h-4" style={{ color: '#B8B5AE' }} />
                             </button>
                         )}

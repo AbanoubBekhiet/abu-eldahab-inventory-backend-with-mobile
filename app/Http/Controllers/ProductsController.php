@@ -119,7 +119,7 @@ class ProductsController extends Controller
             }
         }
         
-        $paginator = $query->latest()->simplePaginate(18);
+        $paginator = $query->simplePaginate(18);
         
         $products = collect($paginator->items())->map(function($product) {
             $media = $product->getFirstMedia('products');
@@ -374,6 +374,7 @@ class ProductsController extends Controller
         $forApp = $request->boolean('for_app');
         $stockStatus = $request->input('stock_status');
         $appStatus = $request->input('app_status');
+        $sortBy = $request->input('sort_by', 'latest');
 
         $query = Product::with(['category', 'media', 'activeOffer']);
 
@@ -387,8 +388,12 @@ class ProductsController extends Controller
 
         if ($stockStatus === 'out_of_stock') {
             $query->where('stock', '<=', 0);
+        } elseif ($stockStatus === 'low_stock') {
+            $query->where('stock', '>', 0)->where('stock', '<=', 5);
         } elseif ($stockStatus === 'in_stock') {
             $query->where('stock', '>', 0);
+        } elseif ($stockStatus === 'stock_desc') {
+            $sortBy = 'stock_desc';
         }
 
         if ($search) {
@@ -414,8 +419,16 @@ class ProductsController extends Controller
             $query->whereIn('id', array_filter(array_map('intval', $ids)));
         }
 
+        if ($sortBy === 'stock_desc') {
+            $query->orderByDesc('stock')->latest();
+        } elseif ($sortBy === 'stock_asc') {
+            $query->orderBy('stock')->latest();
+        } else {
+            $query->latest();
+        }
+
         if ($request->boolean('all') || $request->has('ids')) {
-            $itemsList = $query->latest()->get();
+            $itemsList = $query->get();
             $products = collect($itemsList)->map(function ($product) {
                 $media = $product->getFirstMedia('products');
                 $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -457,7 +470,7 @@ class ProductsController extends Controller
             ]);
         }
 
-        $paginator = $query->latest()->simplePaginate(18);
+        $paginator = $query->simplePaginate(18);
 
         $products = collect($paginator->items())->map(function($product) {
             $media = $product->getFirstMedia('products');
@@ -804,5 +817,60 @@ class ProductsController extends Controller
                 'message' => 'حدث خطأ أثناء استيراد المنتجات: ' . $e->getMessage()
             ], 500);
         }
+    }
+
+    /**
+     * API: Return the supplier/import history for a specific product.
+     */
+    public function apiSupplyHistory($id)
+    {
+        $product = Product::findOrFail($id);
+
+        $items = \App\Models\ReceivedOrderItem::with(['receivedOrder.supplier'])
+            ->where('product_id', $product->id)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $history = $items->map(function ($item) use ($product) {
+            $order = $item->receivedOrder;
+            $supplier = $order?->supplier;
+            $paymentTypeRaw = $order?->payment_type ?? 'cash';
+            $dateObj = $order?->created_at ?? $item->created_at;
+
+            return [
+                'id'             => $item->id,
+                'order_id'       => $order?->id,
+                'order_number'   => $order ? ('#SUP-' . str_pad($order->id, 4, '0', STR_PAD_LEFT)) : '—',
+                'supplier_id'    => $order?->supplier_id,
+                'supplier_name'  => $supplier?->name ?? 'مورد غير معروف',
+                'supplier_phone' => $supplier?->phone ?? '',
+                'quantity'       => floatval($item->quantity),
+                'unit'           => $product->unit ?? '',
+                'unit_price'     => floatval($item->price),
+                'total_price'    => floatval($item->total_price),
+                'payment_type'   => $paymentTypeRaw === 'credit' ? 'آجل' : 'كاش',
+                'notes'          => $order?->notes ?? '',
+                'date'           => $dateObj ? $dateObj->locale('ar')->translatedFormat('j F Y g:i a') : '—',
+                'date_iso'       => $dateObj ? $dateObj->toIso8601String() : null,
+            ];
+        })->values();
+
+        return response()->json([
+            'product' => [
+                'id'         => $product->id,
+                'name'       => $product->name,
+                'unit'       => $product->unit ?? '',
+                'stock'      => floatval($product->stock),
+                'cost_price' => floatval($product->cost_price),
+            ],
+            'summary' => [
+                'total_count'       => $history->count(),
+                'last_supply_price' => $history->isNotEmpty() ? $history->first()['unit_price'] : null,
+                'total_qty'         => round($history->sum('quantity'), 2),
+                'total_amount'      => round($history->sum('total_price'), 2),
+            ],
+            'history' => $history,
+        ]);
     }
 }

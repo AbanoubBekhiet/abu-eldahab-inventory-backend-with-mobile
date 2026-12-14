@@ -341,7 +341,7 @@ export default function OrdersIndex({
                         <thead>
                             <tr style={thStyle}>
                                 {['معرف الطلب', 'العميل', 'العناصر', 'الإجمالي', 'التاريخ', 'نوع الدفع', 'الملاحظات', ''].map(h => (
-                                    <th key={h} className="text-right text-xs font-semibold uppercase tracking-wider px-6 py-3" style={{ color: '#B8B5AE' }}>{h}</th>
+                                    <th key={h} className="text-right text-xs font-semibold uppercase tracking-wider px-6 py-2" style={{ color: '#B8B5AE' }}>{h}</th>
                                 ))}
                             </tr>
                         </thead>

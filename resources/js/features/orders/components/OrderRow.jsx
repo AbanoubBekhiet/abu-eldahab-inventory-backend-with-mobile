@@ -26,8 +26,8 @@ export default function OrderRow({ order, onDelete, onDetails, onDiscount, onEdi
                 onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
                 dir="rtl"
             >
-                <td className="px-6 py-4 text-right">
-                    <div className="flex flex-col gap-1">
+                <td className="px-6 py-1.5 text-right">
+                    <div className="flex flex-col gap-0.5">
                         <span className="text-sm font-semibold" style={{ color: '#2E5A44' }}>{order.id}</span>
                         {isFromApp && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full w-fit"
@@ -38,9 +38,9 @@ export default function OrderRow({ order, onDelete, onDetails, onDiscount, onEdi
                         )}
                     </div>
                 </td>
-                <td className="px-6 py-4 text-right">
-                    <div className="flex items-center gap-3 justify-start">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
+                <td className="px-6 py-1.5 text-right">
+                    <div className="flex items-center gap-2.5 justify-start">
+                        <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0"
                             style={{ background: 'linear-gradient(135deg, #D5E6DC, #ADCBBB)', color: '#1A2D23' }}>
                             {order.customer.charAt(0)}
                         </div>
@@ -54,8 +54,8 @@ export default function OrderRow({ order, onDelete, onDetails, onDiscount, onEdi
                         </div>
                     </div>
                 </td>
-                <td className="px-6 py-4 text-sm text-right" style={{ color: '#7C7870' }}>{order.items} منتجات</td>
-                <td className="px-6 py-4 text-right">
+                <td className="px-6 py-1.5 text-sm text-right" style={{ color: '#7C7870' }}>{order.items} منتجات</td>
+                <td className="px-6 py-1.5 text-right">
                     <div>
                         <span className="text-sm font-bold" style={{ color: '#1A2D23' }}>{order.net_total}</span>
                         {hasDiscount && (
@@ -67,14 +67,14 @@ export default function OrderRow({ order, onDelete, onDetails, onDiscount, onEdi
                         )}
                     </div>
                 </td>
-                <td className="px-6 py-4 text-sm text-right" style={{ color: '#B8B5AE' }}>{order.date}</td>
-                <td className="px-6 py-4 text-right">
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-lg border" style={{ backgroundColor: paymentBadge.bg, color: paymentBadge.color, borderColor: paymentBadge.border }}>
+                <td className="px-6 py-1.5 text-sm text-right" style={{ color: '#B8B5AE' }}>{order.date}</td>
+                <td className="px-6 py-1.5 text-right">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg border" style={{ backgroundColor: paymentBadge.bg, color: paymentBadge.color, borderColor: paymentBadge.border }}>
                         {paymentBadge.label}
                     </span>
                 </td>
                 {/* Notes column */}
-                <td className="px-6 py-4 text-right max-w-[180px]">
+                <td className="px-6 py-1.5 text-right max-w-[180px]">
                     {order.notes ? (
                         <span className="text-xs text-right block truncate" style={{ color: '#7C7870' }} title={order.notes}>
                             {order.notes}
@@ -83,27 +83,27 @@ export default function OrderRow({ order, onDelete, onDetails, onDiscount, onEdi
                         <span className="text-xs" style={{ color: '#D1CFC9' }}>—</span>
                     )}
                 </td>
-                <td className="px-6 py-4 text-left">
-                    <div className="flex items-center gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                <td className="px-6 py-1.5 text-left">
+                    <div className="flex items-center gap-1 justify-end">
                         <button onClick={onDetails} title="تفاصيل الطلب"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1]">
                             <Eye className="w-4 h-4" style={{ color: '#2E5A44' }} />
                         </button>
                         <button onClick={onDiscount} title="تطبيق خصم"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-orange-50">
+                            className="p-1 rounded-lg transition-colors hover:bg-orange-50">
                             <Tag className="w-4 h-4 text-orange-400" />
                         </button>
                         <button onClick={() => onEditOrder?.(order)} title="تعديل الطلب في الكاشير"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1] text-[#2E5A44]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1] text-[#2E5A44]">
                             <Pencil className="w-4 h-4" />
                         </button>
                         <button onClick={onPrint} title="طباعة"
-                            className="p-1.5 rounded-lg transition-colors hover:bg-[#EEF4F1]">
+                            className="p-1 rounded-lg transition-colors hover:bg-[#EEF4F1]">
                             <Printer className="w-4 h-4" style={{ color: '#7C7870' }} />
                         </button>
                         {onDelete && (
                             <button onClick={onDelete} title="حذف الطلب"
-                                className="p-1.5 rounded-lg transition-colors hover:bg-[#FDEEEC] hover:text-[#C0392B]">
+                                className="p-1 rounded-lg transition-colors hover:bg-[#FDEEEC] hover:text-[#C0392B]">
                                 <Trash2 className="w-4 h-4" style={{ color: '#B8B5AE' }} />
                             </button>
                         )}
