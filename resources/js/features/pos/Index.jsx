@@ -21,6 +21,11 @@ export default function POSIndex({
     const { appSettings } = usePage().props || {}
     const queryClient = useQueryClient()
     const loadMoreRef = useRef(null)
+    const searchInputRef = useRef(null)
+    const cartRef = useRef(null)
+    const productRefs = useRef(new Map())
+    const lastFocusedProductIdRef = useRef(null)
+    const lastAddedItemIdRef = useRef(null)
 
     // Active cart state (persisted in database carts table)
     const [cart, setCart] = useState(() => (Array.isArray(initialActiveCart) ? initialActiveCart : []))
@@ -423,49 +428,133 @@ export default function POSIndex({
     })
 
     // ── Cart manipulation ──────────────────────────────────────────────
-    const addToCart = (product) => {
+    const focusSearchInput = useCallback(() => {
+        cartRef.current?.commitActiveInputs?.()
+        if (
+            document.activeElement &&
+            document.activeElement !== searchInputRef.current &&
+            document.activeElement instanceof HTMLElement
+        ) {
+            document.activeElement.blur()
+        }
+        setShowCart(false)
+        const applyFocus = () => {
+            if (searchInputRef.current) {
+                searchInputRef.current.focus()
+                searchInputRef.current.select?.()
+            }
+        }
+        applyFocus()
+        requestAnimationFrame(applyFocus)
+    }, [])
+
+    const focusLastProductOrSearch = useCallback(() => {
+        const lastId = lastFocusedProductIdRef.current
+        if (lastId != null) {
+            const btn = productRefs.current.get(lastId)
+            if (btn && !btn.disabled) {
+                setShowCart(false)
+                requestAnimationFrame(() => {
+                    btn.focus()
+                    btn.scrollIntoView({ block: 'nearest' })
+                })
+                return
+            }
+        }
+        focusSearchInput()
+    }, [focusSearchInput])
+
+    const getTargetCartItemId = useCallback(() => {
+        const curCart = currentCartRef.current || []
+        if (curCart.length === 0) return null
+        if (lastAddedItemIdRef.current != null && curCart.some(i => i.id === lastAddedItemIdRef.current)) {
+            return lastAddedItemIdRef.current
+        }
+        return curCart[curCart.length - 1]?.id ?? null
+    }, [])
+
+    const jumpToCartTargetPrice = useCallback(() => {
+        const targetId = getTargetCartItemId()
+        if (targetId == null) return
+        setShowCart(true)
+        requestAnimationFrame(() => {
+            cartRef.current?.focusItem(targetId, 'price')
+        })
+    }, [getTargetCartItemId])
+
+    const addToCart = (product, { fromKeyboard = false } = {}) => {
         if (product.stock <= 0) {
             setNotice({ type: 'error', text: 'المنتج نفذ من المخزون!' })
             return
         }
 
+        lastAddedItemIdRef.current = product.id
+
         setCart(prev => {
             const existing = prev.find(i => i.id === product.id)
+            let nextCart
             if (existing) {
                 if (existing.quantity >= product.stock) {
                     setNotice({ type: 'error', text: 'لا يمكن إضافة كمية أكبر من المخزون المتوفر!' })
                     return prev
                 }
-                return prev.map(i => i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i)
+                nextCart = prev.map(i => i.id === product.id ? { ...i, quantity: i.quantity + 1 } : i)
+            } else {
+                nextCart = [...prev, { ...product, quantity: 1 }]
             }
-            return [...prev, { ...product, quantity: 1 }]
+            currentCartRef.current = nextCart
+            return nextCart
         })
+
+        requestAnimationFrame(() => {
+            cartRef.current?.scrollItemIntoView(product.id)
+        })
+
+        if (!fromKeyboard) {
+            focusSearchInput()
+        }
     }
 
     const increment = (id) => {
-        setCart(prev => prev.map(i => {
-            if (i.id === id) {
-                if (i.quantity >= i.stock) {
-                    setNotice({ type: 'error', text: 'الكمية المطلوبة تتجاوز المخزون المتوفر!' })
-                    return i
+        lastAddedItemIdRef.current = id
+        setCart(prev => {
+            const nextCart = prev.map(i => {
+                if (i.id === id) {
+                    if (i.quantity >= i.stock) {
+                        setNotice({ type: 'error', text: 'الكمية المطلوبة تتجاوز المخزون المتوفر!' })
+                        return i
+                    }
+                    return { ...i, quantity: i.quantity + 1 }
                 }
-                return { ...i, quantity: i.quantity + 1 }
-            }
-            return i
-        }))
+                return i
+            })
+            currentCartRef.current = nextCart
+            return nextCart
+        })
+        focusSearchInput()
     }
 
-    const decrement = (id) => setCart(prev => {
-        const item = prev.find(i => i.id === id)
-        if (item && item.quantity === 1) {
-            const nextCart = prev.filter(i => i.id !== id)
-            if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
-                setShowFullReturnModal(true)
+    const decrement = (id) => {
+        let openedFullReturn = false
+        setCart(prev => {
+            const item = prev.find(i => i.id === id)
+            let nextCart
+            if (item && item.quantity === 1) {
+                nextCart = prev.filter(i => i.id !== id)
+                if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
+                    openedFullReturn = true
+                    setShowFullReturnModal(true)
+                }
+            } else {
+                nextCart = prev.map(i => i.id === id ? { ...i, quantity: i.quantity - 1 } : i)
             }
+            currentCartRef.current = nextCart
             return nextCart
+        })
+        if (!openedFullReturn) {
+            focusSearchInput()
         }
-        return prev.map(i => i.id === id ? { ...i, quantity: i.quantity - 1 } : i)
-    })
+    }
 
     const changeQuantity = (id, newQty) => {
         if (newQty <= 0) {
@@ -474,32 +563,45 @@ export default function POSIndex({
                 if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
                     setShowFullReturnModal(true)
                 }
+                currentCartRef.current = nextCart
                 return nextCart
             })
             return
         }
-        setCart(prev => prev.map(i => {
-            if (i.id === id) {
-                if (newQty > i.stock) {
-                    setNotice({ type: 'error', text: `الكمية المطلوبة تتجاوز المخزون المتوفر (${i.stock})!` })
-                    return { ...i, quantity: i.stock }
+        setCart(prev => {
+            const nextCart = prev.map(i => {
+                if (i.id === id) {
+                    if (newQty > i.stock) {
+                        setNotice({ type: 'error', text: `الكمية المطلوبة تتجاوز المخزون المتوفر (${i.stock})!` })
+                        return { ...i, quantity: i.stock }
+                    }
+                    return { ...i, quantity: newQty }
                 }
-                return { ...i, quantity: newQty }
-            }
-            return i
-        }))
+                return i
+            })
+            currentCartRef.current = nextCart
+            return nextCart
+        })
     }
     const remove = (id) => setCart(prev => {
         const nextCart = prev.filter(i => i.id !== id)
         if (editingOrder && hadItemsRef.current && nextCart.length === 0) {
             setShowFullReturnModal(true)
         }
+        currentCartRef.current = nextCart
         return nextCart
     })
-    const changePrice = (id, newPrice) => setCart(prev => prev.map(i => i.id === id ? { ...i, price: newPrice } : i))
+    const changePrice = (id, newPrice) => setCart(prev => {
+        const nextCart = prev.map(i => i.id === id ? { ...i, price: newPrice } : i)
+        currentCartRef.current = nextCart
+        return nextCart
+    })
     const clearCart = () => {
         setCart([])
+        currentCartRef.current = []
         setSelectedCustomer(null)
+        currentCustomerRef.current = null
+        lastAddedItemIdRef.current = null
         lastSyncedPayloadRef.current = JSON.stringify({ customerId: null, items: [] })
         api.post('/pos/clear-cart').catch(err => {
             console.error('Failed to clear POS cart in database:', err)
@@ -536,18 +638,19 @@ export default function POSIndex({
             setNotice({ type: 'error', text: 'لا يمكن حفظ السلة كمعلقة أثناء تعديل طلب سابق. يمكنك فقط حفظ تعديل الطلب أو إرجاعه بالكامل.' })
             return
         }
-        const targetCustomer = customer || selectedCustomer
+        const targetCustomer = customer || selectedCustomerRef.current
         if (!targetCustomer || !targetCustomer.id) {
             setNotice({ type: 'error', text: 'يجب اختيار عميل أولاً لحفظ السلة المعلقة' })
             return
         }
-        if (cart.length === 0 || saveCartMutation.isPending) return
-        const total = cart.reduce((s, i) => s + i.price * i.quantity, 0)
-        const items_count = cart.reduce((s, i) => s + i.quantity, 0)
+        const itemsNow = currentCartRef.current || []
+        if (itemsNow.length === 0 || saveCartMutation.isPending) return
+        const total = itemsNow.reduce((s, i) => s + i.price * i.quantity, 0)
+        const items_count = itemsNow.reduce((s, i) => s + i.quantity, 0)
 
         saveCartMutation.mutate({
             customer_id: targetCustomer.id,
-            items: cart.map(item => ({
+            items: itemsNow.map(item => ({
                 id: item.id,
                 quantity: item.quantity,
                 price: item.price
@@ -594,12 +697,13 @@ export default function POSIndex({
 
     // Complete order
     const handleCompleteOrder = (customer, paymentType = 'كاش', paidAmount = 0) => {
-        if (cart.length === 0 || completeOrderMutation.isPending) return
-        const total = cart.reduce((s, i) => s + i.price * i.quantity, 0)
+        const itemsNow = currentCartRef.current || []
+        if (itemsNow.length === 0 || completeOrderMutation.isPending) return
+        const total = itemsNow.reduce((s, i) => s + i.price * i.quantity, 0)
 
         completeOrderMutation.mutate({
             customer_id: customer.id,
-            items: cart.map(item => ({
+            items: itemsNow.map(item => ({
                 id: item.id,
                 quantity: item.quantity,
                 price: item.price
@@ -618,6 +722,172 @@ export default function POSIndex({
     const handleDirectPrint = (receiptData, settings = {}) => {
         const html = buildPrintHTML(receiptData, settings)
         silentPrint(html)
+    }
+
+    const closeReceiptModal = useCallback(() => {
+        setReceipt(null)
+        requestAnimationFrame(() => focusSearchInput())
+    }, [focusSearchInput])
+
+    const receiptRef = useRef(receipt)
+    const showFullReturnModalRef = useRef(showFullReturnModal)
+    const isSavingRef = useRef(isSaving)
+    const editingOrderRef = useRef(editingOrder)
+    const appSettingsRef = useRef(appSettings)
+
+    useEffect(() => { receiptRef.current = receipt }, [receipt])
+    useEffect(() => { showFullReturnModalRef.current = showFullReturnModal }, [showFullReturnModal])
+    useEffect(() => { isSavingRef.current = isSaving }, [isSaving])
+    useEffect(() => { editingOrderRef.current = editingOrder }, [editingOrder])
+    useEffect(() => { appSettingsRef.current = appSettings }, [appSettings])
+
+    // Auto-focus search input on initial mount
+    useEffect(() => {
+        focusSearchInput()
+    }, [focusSearchInput])
+
+    // Global capture-phase POS keyboard shortcuts
+    useEffect(() => {
+        const handleGlobalKeyDown = (e) => {
+            const hasReceipt = !!receiptRef.current
+            const hasReturnModal = !!showFullReturnModalRef.current
+
+            if (e.key === 'F2') {
+                if (hasReceipt || hasReturnModal) return
+                e.preventDefault()
+                e.stopPropagation()
+                focusSearchInput()
+                return
+            }
+
+            if (e.key === 'F4') {
+                if (hasReceipt || hasReturnModal || (currentCartRef.current || []).length === 0) return
+                e.preventDefault()
+                e.stopPropagation()
+                setShowCart(true)
+                requestAnimationFrame(() => {
+                    cartRef.current?.focusFirstItemPrice()
+                })
+                return
+            }
+
+            const isCtrlOnly = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey
+            const isZ = e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z' || e.key === 'ئ'
+            const isX = e.code === 'KeyX' || e.key === 'x' || e.key === 'X' || e.key === 'ء'
+
+            if (isCtrlOnly && isZ) {
+                if (hasReceipt) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    handleDirectPrint(receiptRef.current, appSettingsRef.current)
+                    return
+                }
+                if (!hasReturnModal && (currentCartRef.current || []).length > 0 && !isSavingRef.current) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    cartRef.current?.commitActiveInputs?.()
+                    if (document.activeElement instanceof HTMLElement) {
+                        document.activeElement.blur()
+                    }
+                    requestAnimationFrame(() => {
+                        cartRef.current?.triggerCompleteOrder()
+                    })
+                }
+                return
+            }
+
+            if (isCtrlOnly && isX) {
+                if (
+                    !hasReceipt &&
+                    !hasReturnModal &&
+                    (currentCartRef.current || []).length > 0 &&
+                    !isSavingRef.current &&
+                    !editingOrderRef.current
+                ) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    cartRef.current?.commitActiveInputs?.()
+                    if (document.activeElement instanceof HTMLElement) {
+                        document.activeElement.blur()
+                    }
+                    requestAnimationFrame(() => {
+                        cartRef.current?.triggerSaveCart()
+                    })
+                }
+                return
+            }
+
+            if (e.key === 'Escape' && hasReceipt) {
+                e.preventDefault()
+                e.stopPropagation()
+                closeReceiptModal()
+            }
+        }
+
+        document.addEventListener('keydown', handleGlobalKeyDown, { capture: true })
+        return () => document.removeEventListener('keydown', handleGlobalKeyDown, { capture: true })
+    }, [focusSearchInput, closeReceiptModal])
+
+    // Search input keyboard navigation
+    const handleSearchKeyDown = (e) => {
+        if (e.key === 'ArrowDown') {
+            const firstInStock = allProducts.find(p => p.stock > 0)
+            if (firstInStock) {
+                e.preventDefault()
+                const btn = productRefs.current.get(firstInStock.id)
+                if (btn) {
+                    btn.focus()
+                    btn.scrollIntoView({ block: 'nearest' })
+                }
+            }
+        } else if (e.key === 'ArrowLeft') {
+            if (searchInput === '' && (currentCartRef.current || []).length > 0) {
+                e.preventDefault()
+                jumpToCartTargetPrice()
+            }
+        }
+    }
+
+    // Product list keyboard navigation
+    const handleProductKeyDown = (e, product) => {
+        const inStockProducts = allProducts.filter(p => p.stock > 0)
+        const idx = inStockProducts.findIndex(p => p.id === product.id)
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            if (idx !== -1 && idx + 1 < inStockProducts.length) {
+                const nextBtn = productRefs.current.get(inStockProducts[idx + 1].id)
+                if (nextBtn) {
+                    nextBtn.focus()
+                    nextBtn.scrollIntoView({ block: 'nearest' })
+                }
+            }
+        } else if (e.key === 'ArrowUp' && !e.ctrlKey) {
+            e.preventDefault()
+            if (idx > 0) {
+                const prevBtn = productRefs.current.get(inStockProducts[idx - 1].id)
+                if (prevBtn) {
+                    prevBtn.focus()
+                    prevBtn.scrollIntoView({ block: 'nearest' })
+                }
+            } else {
+                focusSearchInput()
+            }
+        } else if (e.key === 'Enter') {
+            e.preventDefault()
+            addToCart(product, { fromKeyboard: true })
+        } else if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            lastFocusedProductIdRef.current = product.id
+            jumpToCartTargetPrice()
+        } else if (e.key === 'Escape') {
+            e.preventDefault()
+            focusSearchInput()
+        }
+    }
+
+    const handleProductFocus = (product) => {
+        lastFocusedProductIdRef.current = product.id
     }
 
     return (
@@ -744,9 +1014,11 @@ export default function POSIndex({
                     {/* Search + Category Filter */}
                     <div className="px-3 py-2.5 space-y-2 bg-white border-b border-[#EAE8E2] flex-shrink-0">
                         <SearchInput
-                            placeholder="ابحث عن منتج..."
+                            ref={searchInputRef}
+                            placeholder="ابحث عن منتج... (F2)"
                             value={searchInput}
                             onChange={(e) => setSearchInput(e.target.value)}
+                            onKeyDown={handleSearchKeyDown}
                         />
                         <CategoryFilter
                             categories={categories}
@@ -756,7 +1028,7 @@ export default function POSIndex({
                     </div>
 
                     {/* Products Grid — 3 columns compact */}
-                    <div className="flex-1 overflow-y-auto p-2">
+                    <div className="flex-1 overflow-y-auto p-1">
                         {isPosLoading && allProducts.length === 0 ? (
                             <div className="h-full flex items-center justify-center">
                                 <RefreshCw className="w-5 h-5 text-[#9A978F] animate-spin" />
@@ -767,12 +1039,18 @@ export default function POSIndex({
                             </div>
                         ) : (
                             <>
-                                <div className="flex flex-col gap-1.5">
+                                <div className="flex flex-col gap-0.5">
                                     {allProducts.map((product) => (
                                         <POSProductCard
                                             key={product.id}
+                                            ref={(el) => {
+                                                if (el) productRefs.current.set(product.id, el)
+                                                else productRefs.current.delete(product.id)
+                                            }}
                                             product={product}
                                             onAdd={addToCart}
+                                            onKeyDown={handleProductKeyDown}
+                                            onFocus={handleProductFocus}
                                         />
                                     ))}
                                 </div>
@@ -805,6 +1083,7 @@ export default function POSIndex({
                     </div>
                     <div className="flex-1 overflow-hidden">
                         <Cart
+                            ref={cartRef}
                             items={cart}
                             onIncrement={increment}
                             onDecrement={decrement}
@@ -821,6 +1100,8 @@ export default function POSIndex({
                             isLoadingCart={!isCartLoaded}
                             editingOrder={editingOrder}
                             onFullReturnPrompt={() => setShowFullReturnModal(true)}
+                            onFocusSearch={focusSearchInput}
+                            onReturnToProducts={focusLastProductOrSearch}
                         />
                     </div>
                 </div>
@@ -835,7 +1116,7 @@ export default function POSIndex({
                         <div className="no-print flex items-center justify-between px-6 py-4 bg-[#FAF9F6] border-b border-[#EAE8E2]">
                             <h3 className="text-base font-bold text-[#1A2D23]">معاينة وتفاصيل الفاتورة</h3>
                             <button
-                                onClick={() => setReceipt(null)}
+                                onClick={closeReceiptModal}
                                 className="p-1.5 rounded-lg hover:bg-[#EAE8E2] text-[#9A978F] transition-colors"
                             >
                                 <X className="w-5 h-5" />
@@ -1023,10 +1304,13 @@ export default function POSIndex({
                                 className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm bg-[#2E5A44] hover:bg-[#234533] text-white transition-all shadow-md active:scale-95"
                             >
                                 <Printer className="w-4 h-4" />
-                                طباعة الفاتورة
+                                <span>طباعة الفاتورة</span>
+                                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/20 text-white/95 border border-white/25" dir="ltr">
+                                    Ctrl+Z
+                                </kbd>
                             </button>
                             <button
-                                onClick={() => setReceipt(null)}
+                                onClick={closeReceiptModal}
                                 className="flex-1 py-3 rounded-xl font-bold text-sm bg-white border border-[#D6D4CE] text-[#5C5950] hover:bg-[#EAE8E2] transition-all active:scale-95"
                             >
                                 إغلاق

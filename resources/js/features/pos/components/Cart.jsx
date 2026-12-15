@@ -1,25 +1,30 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react'
 import CartItem from './CartItem'
 import { ShoppingBag, Trash2, User, Pause, Search, X, ChevronDown, AlertCircle, CheckCircle, Eye, EyeOff, CreditCard, Banknote, RefreshCw, RotateCcw } from 'lucide-react'
 
-export default function Cart({
-    items,
-    onIncrement,
-    onDecrement,
-    onQuantityChange,
-    onRemove,
-    onPriceChange,
-    onClear,
-    onSaveCart,
-    onCompleteOrder,
-    customers,
-    selectedCustomer,
-    setSelectedCustomer,
-    isSaving = false,
-    isLoadingCart = false,
-    editingOrder = null,
-    onFullReturnPrompt,
-}) {
+const Cart = forwardRef(function Cart(
+    {
+        items,
+        onIncrement,
+        onDecrement,
+        onQuantityChange,
+        onRemove,
+        onPriceChange,
+        onClear,
+        onSaveCart,
+        onCompleteOrder,
+        customers,
+        selectedCustomer,
+        setSelectedCustomer,
+        isSaving = false,
+        isLoadingCart = false,
+        editingOrder = null,
+        onFullReturnPrompt,
+        onFocusSearch,
+        onReturnToProducts,
+    },
+    ref
+) {
     const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
     
     const benefits = items.reduce((sum, item) => {
@@ -46,6 +51,56 @@ export default function Cart({
     const [paidAmount, setPaidAmount]             = useState('')
 
     const dropdownRef = useRef(null)
+    const cartItemRefs = useRef(new Map())
+    const itemsRef = useRef(items)
+    const selectedCustomerRef = useRef(selectedCustomer)
+    const paymentTypeRef = useRef(paymentType)
+    const paidAmountRef = useRef(paidAmount)
+
+    useEffect(() => {
+        itemsRef.current = items
+    }, [items])
+
+    useEffect(() => {
+        selectedCustomerRef.current = selectedCustomer
+    }, [selectedCustomer])
+
+    useEffect(() => {
+        paymentTypeRef.current = paymentType
+    }, [paymentType])
+
+    useEffect(() => {
+        paidAmountRef.current = paidAmount
+    }, [paidAmount])
+
+    const focusItemField = (itemId, field = 'price') => {
+        const invoke = () => {
+            const handle = cartItemRefs.current.get(itemId)
+            if (!handle) return false
+            if (field === 'qty') handle.focusQty()
+            else if (field === 'row') handle.focusRow()
+            else handle.focusPrice()
+            return true
+        }
+        if (!invoke()) {
+            requestAnimationFrame(() => {
+                invoke()
+            })
+        }
+    }
+
+    const handleSwitchRow = (rowIndex, delta, field, commitCurrent) => {
+        const list = itemsRef.current || []
+        const targetIndex = rowIndex + delta
+        if (targetIndex < 0 || targetIndex >= list.length) {
+            return
+        }
+        commitCurrent?.()
+        const targetItem = list[targetIndex]
+        if (targetItem) {
+            focusItemField(targetItem.id, field)
+        }
+    }
 
     const filteredCustomers = customers.filter(c =>
         c.name.toLowerCase().includes(customerSearch.toLowerCase())
@@ -77,27 +132,65 @@ export default function Cart({
     }
 
     const handleSaveCart = () => {
-        if (!selectedCustomer) {
+        const cust = selectedCustomerRef.current
+        if (!cust) {
             setErrorMessage('يجب اختيار عميل أولاً لحفظ السلة')
             setSaveError(true)
             setShowDropdown(true)
             setTimeout(() => setSaveError(false), 3000)
             return
         }
-        onSaveCart?.(selectedCustomer)
+        onSaveCart?.(cust)
     }
 
     const handleCompleteOrder = () => {
-        if (!selectedCustomer) {
+        const cust = selectedCustomerRef.current
+        if (!cust) {
             setErrorMessage('يجب اختيار عميل أولاً لإتمام الطلب')
             setSaveError(true)
             setShowDropdown(true)
             setTimeout(() => setSaveError(false), 3000)
             return
         }
-        const paid = paymentType === 'كاش' ? total : parseFloat(paidAmount || '0')
-        onCompleteOrder?.(selectedCustomer, paymentType, paid)
+        const curTotal = (itemsRef.current || []).reduce((sum, item) => sum + item.price * item.quantity, 0)
+        const curPaymentType = paymentTypeRef.current
+        const paid = curPaymentType === 'كاش' ? curTotal : parseFloat(paidAmountRef.current || '0')
+        onCompleteOrder?.(cust, curPaymentType, paid)
     }
+
+    useImperativeHandle(ref, () => ({
+        focusItem: (itemId, field = 'price') => {
+            focusItemField(itemId, field)
+        },
+        focusFirstItemPrice: () => {
+            const first = itemsRef.current?.[0]
+            if (first) {
+                focusItemField(first.id, 'price')
+            }
+        },
+        scrollItemIntoView: (itemId) => {
+            const scrollNow = () => {
+                const handle = cartItemRefs.current.get(itemId)
+                if (!handle) return false
+                handle.scrollIntoView()
+                return true
+            }
+            if (!scrollNow()) {
+                requestAnimationFrame(() => scrollNow())
+            }
+        },
+        commitActiveInputs: () => {
+            cartItemRefs.current.forEach((handle) => {
+                handle?.commitPendingEdit?.()
+            })
+        },
+        triggerCompleteOrder: () => {
+            handleCompleteOrder()
+        },
+        triggerSaveCart: () => {
+            handleSaveCart()
+        },
+    }))
 
     return (
         <div className="bg-white rounded-2xl border border-[#EAE8E2] flex flex-col h-full text-right" dir="rtl">
@@ -335,26 +428,34 @@ export default function Cart({
                     </div>
                 ) : (
                     <table className="w-full text-right border-collapse text-sm">
-                        <thead className="bg-[#FAF9F6] sticky top-0 z-10 shadow-[0_1px_0_#EAE8E2]">
+                        <thead className="bg-[#FAF9F6] border-b border-[#EAE8E2]">
                             <tr>
-                                <th className="p-2 font-bold text-[#9A978F] w-6 text-center">#</th>
-                                <th className="p-2 font-bold text-[#9A978F]">المنتج</th>
-                                <th className="p-2 font-bold text-[#9A978F] text-center">السعر</th>
-                                <th className="p-2 font-bold text-[#9A978F] text-center">الكمية</th>
-                                <th className="p-2 font-bold text-[#9A978F] text-center">الإجمالي</th>
+                                <th className="px-2 py-1.5 font-bold text-[#9A978F] w-6 text-center">#</th>
+                                <th className="px-2 py-1.5 font-bold text-[#9A978F]">المنتج</th>
+                                <th className="px-2 py-1.5 font-bold text-[#9A978F] text-center">السعر</th>
+                                <th className="px-2 py-1.5 font-bold text-[#9A978F] text-center">الكمية</th>
+                                <th className="px-2 py-1.5 font-bold text-[#9A978F] text-center">الإجمالي</th>
                             </tr>
                         </thead>
                         <tbody>
                             {items.map((item, index) => (
                                 <CartItem
                                     key={item.id}
+                                    ref={(el) => {
+                                        if (el) cartItemRefs.current.set(item.id, el)
+                                        else cartItemRefs.current.delete(item.id)
+                                    }}
                                     index={index + 1}
+                                    rowIndex={index}
                                     item={item}
                                     onIncrement={onIncrement}
                                     onDecrement={onDecrement}
                                     onQuantityChange={onQuantityChange}
                                     onRemove={onRemove}
                                     onPriceChange={onPriceChange}
+                                    onFocusSearch={onFocusSearch}
+                                    onReturnToProducts={onReturnToProducts}
+                                    onSwitchRow={handleSwitchRow}
                                 />
                             ))}
                         </tbody>
@@ -364,45 +465,52 @@ export default function Cart({
 
             {/* ── Footer ── */}
             {items.length > 0 && (
-                <div className="border-t border-[#EAE8E2] px-4 py-3 space-y-2">
+                <div className="border-t border-[#EAE8E2] px-4 py-2.5 space-y-2">
 
-                    {/* Total row */}
-                    <div className="flex items-center justify-between flex-row-reverse">
-                        <span className="text-sm font-bold text-[#1A2D23]">الإجمالي الكلي</span>
+                    {/* Total + Benefits in one row */}
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-center gap-2">
-                            {paymentType === 'آجل' && paidAmount && (
-                                <span className="text-[10px] text-[#9A978F]">دين: <span className="font-bold text-[#C0392B]">{(total - parseFloat(paidAmount || '0')).toFixed(2)} ج</span></span>
-                            )}
+                            <span className="text-sm font-bold text-[#1A2D23]">الإجمالي الكلي:</span>
                             <span className="text-lg font-bold text-[#2E5A44]">{total.toFixed(2)} ج</span>
+                            {paymentType === 'آجل' && paidAmount && (
+                                <span className="text-[10px] text-[#9A978F]">
+                                    (دين: <span className="font-bold text-[#C0392B]">{(total - parseFloat(paidAmount || '0')).toFixed(2)} ج</span>)
+                                </span>
+                            )}
                         </div>
+
+                        {showBenefits && (
+                            <div className="flex items-center gap-2 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[#EEF4F1] text-[#2E5A44] border border-[#ADCBBB]">
+                                <span>أرباح الطلب:</span>
+                                <span className="font-bold">{benefits.toFixed(2)} ج.م</span>
+                            </div>
+                        )}
                     </div>
 
-                    {/* Benefits row */}
-                    {showBenefits && (
-                        <div className="flex items-center justify-between flex-row-reverse text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-[#EEF4F1] text-[#2E5A44] border border-[#ADCBBB]">
-                            <span>أرباح الطلب</span>
-                            <span className="font-bold">{benefits.toFixed(2)} ج.م</span>
-                        </div>
-                    )}
-
-                    <div className="flex flex-col gap-1.5">
+                    {/* Action buttons in one row */}
+                    <div className="flex flex-row items-center gap-2">
                         {/* Complete / Save Edit Order Button */}
                         <button
                             onClick={handleCompleteOrder}
                             disabled={isSaving}
-                            className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm transition-all duration-150 active:scale-95 text-white disabled:opacity-60 ${
+                            className={`flex-[2] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-bold text-sm transition-all duration-150 active:scale-95 text-white disabled:opacity-60 ${
                                 paymentType === 'آجل'
                                     ? 'bg-[#C0392B] hover:bg-[#A93226]'
                                     : 'bg-[#2E5A44] hover:bg-[#234533]'
                             }`}
                         >
                             <CheckCircle className="w-4 h-4" />
-                            {isSaving
-                                ? 'جاري التسجيل...'
-                                : editingOrder
-                                    ? `حفظ وتعديل الطلب (${paymentType === 'آجل' ? 'آجل' : 'كاش'})`
-                                    : (paymentType === 'آجل' ? 'إتمام الطلب (آجل)' : 'إتمام الطلب (كاش)')
-                            }
+                            <span>
+                                {isSaving
+                                    ? 'جاري التسجيل...'
+                                    : editingOrder
+                                        ? `حفظ وتعديل الطلب (${paymentType === 'آجل' ? 'آجل' : 'كاش'})`
+                                        : (paymentType === 'آجل' ? 'إتمام الطلب (آجل)' : 'إتمام الطلب (كاش)')
+                                }
+                            </span>
+                            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/20 text-white/95 border border-white/25" dir="ltr">
+                                Ctrl+Z
+                            </kbd>
                         </button>
 
                         {/* Save Pending Cart Button - Hidden when editing an order */}
@@ -410,10 +518,13 @@ export default function Cart({
                             <button
                                 onClick={handleSaveCart}
                                 disabled={isSaving}
-                                className="w-full flex items-center justify-center gap-2 py-1.5 rounded-lg font-bold text-xs transition-all duration-150 active:scale-95 bg-[#FAF9F6] border border-[#D6D4CE] text-[#5C5950] hover:bg-[#EAE8E2] disabled:opacity-60"
+                                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-bold text-xs transition-all duration-150 active:scale-95 bg-[#FAF9F6] border border-[#D6D4CE] text-[#5C5950] hover:bg-[#EAE8E2] disabled:opacity-60"
                             >
-                                <Pause className={`w-3 h-3 ${isSaving ? 'animate-spin' : ''}`} />
-                                حفظ كسلة معلقة
+                                <Pause className={`w-3.5 h-3.5 ${isSaving ? 'animate-spin' : ''}`} />
+                                <span>حفظ كسلة معلقة</span>
+                                <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#EAE8E2] text-[#5C5950] border border-[#D6D4CE]" dir="ltr">
+                                    Ctrl+X
+                                </kbd>
                             </button>
                         )}
 
@@ -423,9 +534,9 @@ export default function Cart({
                                 type="button"
                                 onClick={onFullReturnPrompt}
                                 disabled={isSaving}
-                                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl font-bold text-sm transition-all duration-150 active:scale-95 bg-[#FFF8F7] border border-[#F5C2C0] text-[#C0392B] hover:bg-[#FDEEEC] disabled:opacity-60 cursor-pointer shadow-sm"
+                                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-bold text-xs transition-all duration-150 active:scale-95 bg-[#FFF8F7] border border-[#F5C2C0] text-[#C0392B] hover:bg-[#FDEEEC] disabled:opacity-60 cursor-pointer shadow-sm"
                             >
-                                <RotateCcw className="w-4 h-4" />
+                                <RotateCcw className="w-3.5 h-3.5" />
                                 إرجاع الطلب بالكامل ({editingOrder})
                             </button>
                         )}
@@ -434,4 +545,6 @@ export default function Cart({
             )}
         </div>
     )
-}
+})
+
+export default Cart
