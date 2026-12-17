@@ -34,6 +34,7 @@ class DashboardController extends Controller
         $topProducts = DB::table('products_orders')
             ->join('products', 'products.id', '=', 'products_orders.product_id')
             ->join('categories', 'categories.id', '=', 'products.category_id')
+            ->where('products.is_hidden', false)
             ->select(
                 'products.id',
                 'products.name',
@@ -79,10 +80,19 @@ class DashboardController extends Controller
         $totalCustomers = User::where('role', 'customer')->count();
         $appCustomers = User::where('role', 'customer')->whereNotNull('password')->count();
 
+        $totalProducts = Product::visible()->count();
+        $lowStockProducts = Product::visible()->where('stock', '>', 0)->where('stock', '<=', 5)->count();
+        $outOfStockProducts = Product::visible()->where('stock', '<=', 0)->count();
+
         return [
             'salesData'     => $salesData,
             'topProducts'   => $topProducts,
             'recentOrders'  => $recentOrders,
+            'productStats'  => [
+                'total_products'        => $totalProducts,
+                'low_stock_products'    => $lowStockProducts,
+                'out_of_stock_products' => $outOfStockProducts,
+            ],
             'customerStats' => [
                 'total_customers' => $totalCustomers,
                 'app_customers'   => $appCustomers,

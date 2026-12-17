@@ -38,7 +38,7 @@ class posController extends Controller
                 $customerId = $row->customer_id;
             }
 
-            if ($row->product_id && $row->product) {
+            if ($row->product_id && $row->product && !$row->product->is_hidden) {
                 $product = $row->product;
                 $media = $product->getFirstMedia('products');
                 $imageUrl = $media ? route('app-storage.show', ['id' => $media->id, 'filename' => $media->file_name]) : null;
@@ -91,7 +91,7 @@ class posController extends Controller
             ]);
         $categories = Category::all();
 
-        $productQuery = Product::with(['category', 'media']);
+        $productQuery = Product::visible()->with(['category', 'media']);
 
         if ($request->filled('query')) {
             $productQuery->where('name', 'like', '%' . $request->input('query') . '%');
@@ -239,6 +239,9 @@ class posController extends Controller
             // 3. Format the data to pass back to the frontend
             $formattedItems = [];
             foreach ($resumedCart->items as $item) {
+                if (!$item->product || $item->product->is_hidden) {
+                    continue;
+                }
                 $formattedItems[] = [
                     'id'          => $item->product->id,
                     'name'        => $item->product->name,
@@ -306,17 +309,30 @@ class posController extends Controller
     public function completeOrder(Request $request)
     {
         $request->validate([
-            'customer_id' => 'required|exists:users,id',
-            'items'       => 'required|array|min:1',
-            'items.*.id'  => 'required|exists:products,id',
-            'items.*.quantity' => 'required|numeric|min:0',
-            'items.*.price' => 'required|numeric|min:0',
-            'total_price' => 'required|numeric|min:0',
-            'payment_type' => 'required|in:كاش,آجل',
-            'paid_amount' => 'nullable|numeric|min:0',
+            'customer_id'         => 'required|exists:users,id',
+            'items'               => 'required|array|min:1',
+            'items.*.id'          => 'required|exists:products,id',
+            'items.*.quantity'    => 'required|numeric|min:0',
+            'items.*.price'       => 'required|numeric|min:0',
+            'total_price'         => 'required|numeric|min:0',
+            'payment_type'        => 'required|in:كاش,آجل',
+            'paid_amount'         => 'nullable|numeric|min:0',
+            'created_at'          => 'nullable|date',
+            'original_created_at' => 'nullable|date',
         ]);
 
         $paidAmount = floatval($request->paid_amount ?? 0);
+
+        $effectiveCreatedAt = now();
+        if ($request->filled('created_at')) {
+            try {
+                $effectiveCreatedAt = \Carbon\Carbon::parse($request->created_at);
+            } catch (\Exception $e) {}
+        } elseif ($request->filled('original_created_at')) {
+            try {
+                $effectiveCreatedAt = \Carbon\Carbon::parse($request->original_created_at);
+            } catch (\Exception $e) {}
+        }
 
         DB::beginTransaction();
         try {
@@ -353,15 +369,10 @@ class posController extends Controller
             $order->paid_amount      = $request->payment_type === 'آجل' ? $paidAmount : $netToPay;
             $order->previous_balance = $previousBalance;
             $order->credit_used      = $creditUsed;
+            $order->created_at       = $effectiveCreatedAt;
 
             if ($request->filled('original_order_id')) {
                 $order->id = intval($request->original_order_id);
-            }
-
-            if ($request->filled('original_created_at')) {
-                try {
-                    $order->created_at = \Carbon\Carbon::parse($request->original_created_at);
-                } catch (\Exception $e) {}
             }
 
             $order->save();
@@ -379,7 +390,7 @@ class posController extends Controller
                     'quantity'    => $item['quantity'],
                     'price'       => $item['price'],
                     'total_price' => $item['price'] * $item['quantity'],
-                    'created_at'  => now(),
+                    'created_at'  => $effectiveCreatedAt,
                     'updated_at'  => now(),
                 ]);
 
@@ -414,6 +425,7 @@ class posController extends Controller
                         'order_id'    => $order->id,
                         'amount'      => $creditUsed, // Positive debit because we are using/reducing their credit (which was negative)
                         'description' => 'استهلاك رصيد دائن سابق - طلب ' . $orderLabel,
+                        'created_at'  => $effectiveCreatedAt,
                     ]);
                 }
             } else {
@@ -423,6 +435,7 @@ class posController extends Controller
                     'order_id'    => $order->id,
                     'amount'      => $totalPrice,
                     'description' => 'فاتورة آجل - طلب ' . $orderLabel,
+                    'created_at'  => $effectiveCreatedAt,
                 ]);
 
                 if ($paidAmount > 0) {
@@ -431,6 +444,7 @@ class posController extends Controller
                         'order_id'    => $order->id,
                         'amount'      => -$paidAmount,
                         'description' => 'دفعة جزئية عند الشراء - طلب ' . $orderLabel,
+                        'created_at'  => $effectiveCreatedAt,
                     ]);
                 }
             }
@@ -443,7 +457,7 @@ class posController extends Controller
                 'customer_name'     => $customer->name,
                 'customer_address'  => $customer->profile?->address ?? '',
                 'customer_phone'    => $customer->profile?->phone_number ?? '',
-                'date'              => now()->locale('ar')->translatedFormat('j F Y g:i a'),
+                'date'              => $effectiveCreatedAt->locale('ar')->translatedFormat('j F Y g:i a'),
                 'items'             => $receiptItems,
                 'total_price'       => $totalPrice,
                 'discount'          => floatval($order->discount ?? 0),
@@ -484,7 +498,7 @@ class posController extends Controller
             ]);
         $categories = Category::all();
 
-        $productQuery = Product::with(['category', 'media']);
+        $productQuery = Product::visible()->with(['category', 'media']);
 
         if ($request->filled('query')) {
             $productQuery->where('name', 'like', '%' . $request->input('query') . '%');
@@ -620,6 +634,9 @@ class posController extends Controller
 
             $formattedItems = [];
             foreach ($resumedCart->items as $item) {
+                if (!$item->product || $item->product->is_hidden) {
+                    continue;
+                }
                 $formattedItems[] = [
                     'id'          => $item->product->id,
                     'name'        => $item->product->name,
@@ -683,17 +700,30 @@ class posController extends Controller
     public function apiCompleteOrder(Request $request)
     {
         $request->validate([
-            'customer_id' => 'required|exists:users,id',
-            'items'       => 'required|array|min:1',
-            'items.*.id'  => 'required|exists:products,id',
-            'items.*.quantity' => 'required|numeric|min:0',
-            'items.*.price' => 'required|numeric|min:0',
-            'total_price' => 'required|numeric|min:0',
-            'payment_type' => 'required|in:كاش,آجل',
-            'paid_amount' => 'nullable|numeric|min:0',
+            'customer_id'         => 'required|exists:users,id',
+            'items'               => 'required|array|min:1',
+            'items.*.id'          => 'required|exists:products,id',
+            'items.*.quantity'    => 'required|numeric|min:0',
+            'items.*.price'       => 'required|numeric|min:0',
+            'total_price'         => 'required|numeric|min:0',
+            'payment_type'        => 'required|in:كاش,آجل',
+            'paid_amount'         => 'nullable|numeric|min:0',
+            'created_at'          => 'nullable|date',
+            'original_created_at' => 'nullable|date',
         ]);
 
         $paidAmount = floatval($request->paid_amount ?? 0);
+
+        $effectiveCreatedAt = now();
+        if ($request->filled('created_at')) {
+            try {
+                $effectiveCreatedAt = \Carbon\Carbon::parse($request->created_at);
+            } catch (\Exception $e) {}
+        } elseif ($request->filled('original_created_at')) {
+            try {
+                $effectiveCreatedAt = \Carbon\Carbon::parse($request->original_created_at);
+            } catch (\Exception $e) {}
+        }
 
         DB::beginTransaction();
         try {
@@ -728,15 +758,10 @@ class posController extends Controller
             $order->paid_amount      = $request->payment_type === 'آجل' ? $paidAmount : $netToPay;
             $order->previous_balance = $previousBalance;
             $order->credit_used      = $creditUsed;
+            $order->created_at       = $effectiveCreatedAt;
 
             if ($request->filled('original_order_id')) {
                 $order->id = intval($request->original_order_id);
-            }
-
-            if ($request->filled('original_created_at')) {
-                try {
-                    $order->created_at = \Carbon\Carbon::parse($request->original_created_at);
-                } catch (\Exception $e) {}
             }
 
             $order->save();
@@ -752,7 +777,7 @@ class posController extends Controller
                     'quantity'    => $item['quantity'],
                     'price'       => $item['price'],
                     'total_price' => $item['price'] * $item['quantity'],
-                    'created_at'  => now(),
+                    'created_at'  => $effectiveCreatedAt,
                     'updated_at'  => now(),
                 ]);
 
@@ -775,12 +800,23 @@ class posController extends Controller
             $order->update(['profit' => $totalProfit - floatval($order->discount ?? 0)]);
             $orderLabel = '#ORD-' . str_pad($order->id, 4, '0', STR_PAD_LEFT);
 
-            if ($request->payment_type === 'آجل') {
+            if ($request->payment_type === 'كاش') {
+                if ($creditUsed > 0) {
+                    CustomerTransaction::create([
+                        'user_id'     => $request->customer_id,
+                        'order_id'    => $order->id,
+                        'amount'      => $creditUsed,
+                        'description' => 'استهلاك رصيد دائن سابق - طلب ' . $orderLabel,
+                        'created_at'  => $effectiveCreatedAt,
+                    ]);
+                }
+            } else {
                 CustomerTransaction::create([
                     'user_id'     => $request->customer_id,
                     'order_id'    => $order->id,
                     'amount'      => $totalPrice,
                     'description' => 'فاتورة آجل - طلب ' . $orderLabel,
+                    'created_at'  => $effectiveCreatedAt,
                 ]);
 
                 if ($paidAmount > 0) {
@@ -789,6 +825,7 @@ class posController extends Controller
                         'order_id'    => $order->id,
                         'amount'      => -$paidAmount,
                         'description' => 'دفعة جزئية عند الشراء - طلب ' . $orderLabel,
+                        'created_at'  => $effectiveCreatedAt,
                     ]);
                 }
             }
@@ -800,7 +837,7 @@ class posController extends Controller
                 'customer_name'     => $customer->name,
                 'customer_address'  => $customer->profile?->address ?? '',
                 'customer_phone'    => $customer->profile?->phone_number ?? '',
-                'date'              => now()->locale('ar')->translatedFormat('j F Y g:i a'),
+                'date'              => $effectiveCreatedAt->locale('ar')->translatedFormat('j F Y g:i a'),
                 'items'             => $receiptItems,
                 'total_price'       => $totalPrice,
                 'discount'          => floatval($order->discount ?? 0),
@@ -903,6 +940,70 @@ class posController extends Controller
         });
 
         return response()->json(['success' => true]);
+    }
+
+    /**
+     * Get the latest selling price of products for a specific customer.
+     */
+    public function apiCustomerLastPrices(Request $request)
+    {
+        $validated = $request->validate([
+            'customer_id'      => 'required|integer|exists:users,id',
+            'product_ids'      => 'nullable|array',
+            'product_ids.*'    => 'integer',
+            'exclude_order_id' => 'nullable|integer',
+        ]);
+
+        $customerId = (int) $validated['customer_id'];
+        $productIds = !empty($validated['product_ids'])
+            ? array_values(array_unique(array_map('intval', $validated['product_ids'])))
+            : [];
+        $excludeOrderId = !empty($validated['exclude_order_id']) ? (int) $validated['exclude_order_id'] : null;
+
+        $query = DB::table('products_orders as po')
+            ->join('orders as o', 'o.id', '=', 'po.order_id')
+            ->where('o.user_id', $customerId)
+            ->where(function ($q) {
+                $q->whereNull('o.return_status')
+                  ->orWhere('o.return_status', '!=', 'full');
+            })
+            ->where('o.status', '!=', 'cancelled')
+            ->select('po.product_id', 'po.price', 'po.quantity', 'o.id as order_id', 'o.created_at');
+
+        if ($excludeOrderId) {
+            $query->where('o.id', '!=', $excludeOrderId);
+        }
+
+        if (!empty($productIds)) {
+            $query->whereIn('po.product_id', $productIds);
+        }
+
+        $rows = $query->orderByDesc('o.created_at')
+            ->orderByDesc('po.id')
+            ->get();
+
+        $lastPrices = [];
+        foreach ($rows as $row) {
+            $pid = (string) $row->product_id;
+            if (isset($lastPrices[$pid])) {
+                continue;
+            }
+            $soldAt = $row->created_at
+                ? \Carbon\Carbon::parse($row->created_at)->format('Y-m-d')
+                : null;
+            $lastPrices[$pid] = [
+                'price'      => floatval($row->price),
+                'quantity'   => floatval($row->quantity),
+                'order_id'   => (int) $row->order_id,
+                'order_code' => '#ORD-' . str_pad($row->order_id, 4, '0', STR_PAD_LEFT),
+                'sold_at'    => $soldAt,
+            ];
+        }
+
+        return response()->json([
+            'success'     => true,
+            'last_prices' => $lastPrices,
+        ]);
     }
 
     /**

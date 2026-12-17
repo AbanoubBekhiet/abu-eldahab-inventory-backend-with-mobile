@@ -14,6 +14,7 @@ const CartItem = forwardRef(function CartItem(
         onFocusSearch,
         onReturnToProducts,
         onSwitchRow,
+        lastCustomerPriceInfo = null,
     },
     ref
 ) {
@@ -60,6 +61,23 @@ const CartItem = forwardRef(function CartItem(
         const parsed = parseFloat(raw)
         if (isNaN(parsed)) return Math.max(minPrice, parseFloat(item.price) || 0)
         return Math.max(minPrice, parseFloat(parsed.toFixed(2)))
+    }
+
+    const lastSalePrice = lastCustomerPriceInfo?.price !== undefined && lastCustomerPriceInfo?.price !== null
+        ? Number(lastCustomerPriceInfo.price)
+        : null
+
+    const isMatchingLastSalePrice = lastSalePrice !== null && Math.abs(parseFloat(item.price) - lastSalePrice) < 0.01
+
+    const applyLastSalePrice = (closeEditor = false) => {
+        if (lastSalePrice === null) return
+        const nextPrice = normalizePrice(lastSalePrice)
+        setTempPrice(nextPrice)
+        tempPriceRef.current = nextPrice
+        onPriceChange(item.id, nextPrice)
+        if (closeEditor) {
+            setIsEditing(false)
+        }
     }
 
     const commitPrice = (overrideRaw) => {
@@ -279,34 +297,67 @@ const CartItem = forwardRef(function CartItem(
 
             <td className="px-2 py-[1px] text-center">
                 {isEditing ? (
-                    <div className="flex items-center justify-center gap-1">
-                        <input
-                            ref={priceInputRef}
-                            type="number"
-                            value={tempPrice}
-                            onChange={(e) => {
-                                setTempPrice(e.target.value)
-                                tempPriceRef.current = e.target.value
-                            }}
-                            onBlur={handlePriceBlur}
-                            onKeyDown={handlePriceKeyDown}
-                            onWheel={(e) => e.target.blur()}
-                            autoFocus
-                            className="w-16 px-1.5 py-0 text-center text-xs font-bold text-[#1A2D23] bg-white rounded border border-[#2E5A44] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            min={minPrice}
-                            step="0.01"
-                        />
-                        <span className="text-xs text-[#9A978F]">ج</span>
+                    <div className="flex flex-col items-center gap-1">
+                        <div className="flex items-center justify-center gap-1">
+                            <input
+                                ref={priceInputRef}
+                                type="number"
+                                value={tempPrice}
+                                onChange={(e) => {
+                                    setTempPrice(e.target.value)
+                                    tempPriceRef.current = e.target.value
+                                }}
+                                onBlur={handlePriceBlur}
+                                onKeyDown={handlePriceKeyDown}
+                                onWheel={(e) => e.target.blur()}
+                                autoFocus
+                                className="w-16 px-1.5 py-0 text-center text-xs font-bold text-[#1A2D23] bg-white rounded border border-[#2E5A44] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                min={minPrice}
+                                step="0.01"
+                            />
+                            <span className="text-xs text-[#9A978F]">ج</span>
+                        </div>
+                        {lastSalePrice !== null && (
+                            <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => applyLastSalePrice(true)}
+                                title={`آخر بيع للعميل في ${lastCustomerPriceInfo.order_code}${lastCustomerPriceInfo.sold_at ? ` بتاريخ ${lastCustomerPriceInfo.sold_at}` : ''}`}
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded border transition-colors whitespace-nowrap leading-tight ${
+                                    isMatchingLastSalePrice
+                                        ? 'bg-[#EEF4F1] text-[#2E5A44] border-[#2E5A44]/40'
+                                        : 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/40 hover:bg-[#FDE68A]'
+                                }`}
+                            >
+                                آخر بيع: {lastSalePrice.toFixed(2)}
+                            </button>
+                        )}
                     </div>
                 ) : (
-                    <button
-                        type="button"
-                        onClick={openAndFocusPrice}
-                        className="text-xs text-[#5C5950] hover:text-[#2E5A44] hover:underline px-1.5 py-0 rounded"
-                        title="تعديل السعر"
-                    >
-                        {parseFloat(item.price).toFixed(2)} ج
-                    </button>
+                    <div className="flex flex-col items-center gap-0.5">
+                        <button
+                            type="button"
+                            onClick={openAndFocusPrice}
+                            className="text-xs text-[#5C5950] hover:text-[#2E5A44] hover:underline px-1.5 py-0 rounded"
+                            title="تعديل السعر"
+                        >
+                            {parseFloat(item.price).toFixed(2)} ج
+                        </button>
+                        {lastSalePrice !== null && (
+                            <button
+                                type="button"
+                                onClick={() => applyLastSalePrice(false)}
+                                title={`آخر بيع للعميل في ${lastCustomerPriceInfo.order_code}${lastCustomerPriceInfo.sold_at ? ` بتاريخ ${lastCustomerPriceInfo.sold_at}` : ''}`}
+                                className={`text-[10px] font-bold px-1.5 py-0 rounded border transition-colors whitespace-nowrap leading-tight ${
+                                    isMatchingLastSalePrice
+                                        ? 'bg-[#EEF4F1] text-[#2E5A44] border-[#2E5A44]/35'
+                                        : 'bg-[#FEF3C7] text-[#92400E] border-[#F59E0B]/35 hover:bg-[#FDE68A]'
+                                }`}
+                            >
+                                آخر بيع: {lastSalePrice.toFixed(2)}
+                            </button>
+                        )}
+                    </div>
                 )}
             </td>
 

@@ -252,6 +252,7 @@ export default function OrdersIndex({
                     onDiscount={(o) => setDiscountOrder(o)}
                     onEditOrder={(o) => handleEditOrder(o)}
                     onFullReturn={(o) => handleFullReturn(o)}
+                    onOrderUpdated={(updated) => setDetailsOrder(updated)}
                 />
             )}
             {discountOrder && <DiscountModal order={discountOrder} onClose={() => setDiscountOrder(null)} />}

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react'
 import CartItem from './CartItem'
-import { ShoppingBag, Trash2, User, Pause, Search, X, ChevronDown, AlertCircle, CheckCircle, Eye, EyeOff, CreditCard, Banknote, RefreshCw, RotateCcw } from 'lucide-react'
+import { ShoppingBag, Trash2, User, Pause, Search, X, ChevronDown, AlertCircle, CheckCircle, Eye, EyeOff, CreditCard, Banknote, RefreshCw, RotateCcw, CalendarClock } from 'lucide-react'
 
 const Cart = forwardRef(function Cart(
     {
@@ -22,6 +22,11 @@ const Cart = forwardRef(function Cart(
         onFullReturnPrompt,
         onFocusSearch,
         onReturnToProducts,
+        customerLastPrices = {},
+        customOrderDate = '',
+        onCustomOrderDateChange,
+        onResetOrderDate,
+        isOrderDateDirty = false,
     },
     ref
 ) {
@@ -49,6 +54,13 @@ const Cart = forwardRef(function Cart(
     const [errorMessage, setErrorMessage]         = useState('')
     const [paymentType, setPaymentType]           = useState('آجل')
     const [paidAmount, setPaidAmount]             = useState('')
+    const [showDatePicker, setShowDatePicker]     = useState(Boolean(editingOrder))
+
+    useEffect(() => {
+        if (editingOrder || customOrderDate) {
+            setShowDatePicker(true)
+        }
+    }, [editingOrder, customOrderDate])
 
     const dropdownRef = useRef(null)
     const cartItemRefs = useRef(new Map())
@@ -214,11 +226,12 @@ const Cart = forwardRef(function Cart(
                     )}
                 </div>
 
-                {/* Payment toggle + input — shown when cart has items */}
+                {/* Payment toggle + input + date picker — shown when cart has items */}
                 {items.length > 0 && (
-                    <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                    <div className="flex-1 flex items-center gap-1.5 min-w-0 flex-wrap">
                         {/* كاش / آجل toggle */}
                         <button
+                            type="button"
                             onClick={() => setPaymentType('كاش')}
                             className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
                                 paymentType === 'كاش'
@@ -230,6 +243,7 @@ const Cart = forwardRef(function Cart(
                             كاش
                         </button>
                         <button
+                            type="button"
                             onClick={() => setPaymentType('آجل')}
                             className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all border ${
                                 paymentType === 'آجل'
@@ -243,16 +257,56 @@ const Cart = forwardRef(function Cart(
 
                         {/* Paid amount input (آجل only) */}
                         {paymentType === 'آجل' && (
-                            <div className="flex items-center gap-1 flex-1 min-w-0">
+                            <div className="flex items-center gap-1 flex-shrink-0">
                                 <input
                                     type="number"
                                     step="0.01" min="0" max={total}
                                     value={paidAmount}
                                     onChange={e => setPaidAmount(e.target.value)}
                                     placeholder="مدفوع..."
-                                    className="w-0 flex-1 px-2 py-1 border border-[#F5C2C0] rounded text-[11px] focus:outline-none focus:border-[#C0392B] text-right bg-[#FFF8F7] min-w-0"
+                                    className="w-16 sm:w-20 px-2 py-1 border border-[#F5C2C0] rounded text-[11px] focus:outline-none focus:border-[#C0392B] text-right bg-[#FFF8F7]"
                                 />
                                 <span className="text-[10px] text-[#9A978F] font-bold whitespace-nowrap">ج.م</span>
+                            </div>
+                        )}
+
+                        {/* Compact Date & Time Toggle & Input */}
+                        <button
+                            type="button"
+                            onClick={() => setShowDatePicker(v => !v)}
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all border ${
+                                showDatePicker || customOrderDate
+                                    ? 'bg-[#EEF4F1] text-[#2E5A44] border-[#ADCBBB]'
+                                    : 'bg-white text-[#5C5950] border-[#E2E0DA] hover:bg-[#FAF9F6]'
+                            }`}
+                            title="تحديد تاريخ ووقت الفاتورة"
+                        >
+                            <CalendarClock className="w-3 h-3" />
+                            <span>الوقت</span>
+                        </button>
+
+                        {(showDatePicker || editingOrder) && (
+                            <div className="flex items-center gap-1 bg-[#FAF9F6] border border-[#E2E0DA] rounded-lg px-1.5 py-0.5">
+                                <input
+                                    type="datetime-local"
+                                    value={customOrderDate || ''}
+                                    onChange={(e) => onCustomOrderDateChange?.(e.target.value)}
+                                    className="text-[11px] font-semibold text-[#1A2D23] bg-transparent focus:outline-none"
+                                    dir="ltr"
+                                />
+                                {(customOrderDate || isOrderDateDirty) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            onResetOrderDate?.()
+                                            if (!editingOrder) setShowDatePicker(false)
+                                        }}
+                                        className="p-0.5 rounded hover:bg-[#EAE8E2] text-[#9A978F] hover:text-[#C0392B]"
+                                        title="إرجاع للوقت التلقائي"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                )}
                             </div>
                         )}
                     </div>
@@ -456,6 +510,7 @@ const Cart = forwardRef(function Cart(
                                     onFocusSearch={onFocusSearch}
                                     onReturnToProducts={onReturnToProducts}
                                     onSwitchRow={handleSwitchRow}
+                                    lastCustomerPriceInfo={customerLastPrices?.[String(item.id)] || customerLastPrices?.[item.id] || null}
                                 />
                             ))}
                         </tbody>

@@ -20,13 +20,14 @@ import {
     Tag,
     Bell,
     MapPin,
+    EyeOff,
 } from 'lucide-react'
 import api, { clearAuthToken, getUserRole, isAdmin } from '../services/api'
 
 const navItems = [
-    { name: 'لوحة التحكم',   icon: LayoutDashboard, href: '/' },
-    { name: 'المنتجات',     icon: Package,         href: '/products' },
-    { name: 'التصنيفات',   icon: Layers,          href: '/categories' },
+    { name: 'لوحة التحكم',       icon: LayoutDashboard, href: '/' },
+    { name: 'المنتجات',         icon: Package,         href: '/products' },
+    { name: 'التصنيفات',       icon: Layers,          href: '/categories' },
     { name: 'العملاء',     icon: Users,           href: '/customers' },
     { name: 'حسابات العملاء', icon: Wallet,     href: '/customers-accounts' },
     { name: 'السلال النشطة', icon: ShoppingCart, href: '/active-carts' },
@@ -39,6 +40,7 @@ const navItems = [
     { name: 'العروض',      icon: Tag,             href: '/offers' },
     { name: 'الإشعارات',   icon: Bell,            href: '/notifications' },
     { name: 'المناطق',     icon: MapPin,          href: '/regions' },
+    { name: 'المنتجات المخفية', icon: EyeOff,          href: '/hidden-products' },
     { name: 'الإعدادات',   icon: Settings,        href: '/settings', adminOnly: true },
 ]
 

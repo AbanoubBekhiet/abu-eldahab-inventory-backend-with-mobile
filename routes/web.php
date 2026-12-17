@@ -28,7 +28,20 @@ Route::prefix('auth')->group(function () {
 // App Feature Pages
 Route::get('/', fn () => Inertia::render('dashboard/Index'))->name('dashboard');
 Route::get('/pos', [posController::class, 'pos'])->name('pos');
-Route::get('/products', fn () => Inertia::render('products/Index'))->name('products');
+Route::get('/products', function (\Illuminate\Http\Request $request) {
+    $stockStatus = $request->query('stock_status', $request->query('stock_filter', 'all'));
+    if (!in_array($stockStatus, ['all', 'in_stock', 'low_stock', 'out_of_stock'], true)) {
+        $stockStatus = 'all';
+    }
+    return Inertia::render('products/Index', [
+        'filters' => [
+            'search'       => $request->query('search', ''),
+            'category_id'  => $request->query('category_id', 'all'),
+            'stock_status' => $stockStatus,
+        ],
+    ]);
+})->name('products');
+Route::get('/hidden-products', fn () => Inertia::render('products/HiddenProducts'))->name('products.hidden');
 Route::get('/orders', fn () => Inertia::render('orders/Index'))->name('orders');
 
 Route::get('/customers', fn () => Inertia::render('customers/Index'))->name('customers');

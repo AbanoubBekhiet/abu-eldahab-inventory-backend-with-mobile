@@ -328,6 +328,7 @@ class OrdersController extends Controller
             'paid_amount'      => floatval($order->paid_amount ?? 0),
             'profit'           => floatval($order->profit ?? 0),
             'date'             => $order->created_at ? $order->created_at->locale('ar')->translatedFormat('j F Y g:i a') : '—',
+            'created_at_input' => $order->created_at ? $order->created_at->format('Y-m-d\TH:i') : null,
             'previous_balance' => floatval($order->previous_balance ?? 0),
             'credit_used'      => floatval($order->credit_used ?? 0),
             'notes'            => $order->notes ?? '',
@@ -777,16 +778,38 @@ class OrdersController extends Controller
     public function apiUpdate(Request $request, $id)
     {
         $request->validate([
-            'status' => 'required|in:pending,confirmed,processing,shipped,delivered,completed,cancelled',
+            'status'     => 'sometimes|required|in:pending,confirmed,processing,shipped,delivered,completed,cancelled',
+            'created_at' => 'sometimes|nullable|date',
         ]);
 
         $order = Order::findOrFail($id);
         try {
-            $order->update(['status' => $request->status]);
+            DB::transaction(function () use ($request, $order) {
+                $updates = [];
+                if ($request->filled('status')) {
+                    $updates['status'] = $request->status;
+                }
+                if ($request->filled('created_at')) {
+                    $newDate = \Carbon\Carbon::parse($request->created_at);
+                    $updates['created_at'] = $newDate;
+
+                    DB::table('products_orders')
+                        ->where('order_id', $order->id)
+                        ->update(['created_at' => $newDate]);
+
+                    CustomerTransaction::where('order_id', $order->id)
+                        ->update(['created_at' => $newDate]);
+                }
+                if (!empty($updates)) {
+                    $order->update($updates);
+                }
+            });
+
+            $order->refresh();
             $order->load(['user.profile', 'products', 'returns']);
             return response()->json([
                 'success' => true,
-                'message' => 'تم تحديث حالة الطلب بنجاح!',
+                'message' => 'تم تحديث الطلب بنجاح!',
                 'order'   => $this->formatOrder($order, true),
             ]);
         } catch (\Exception $e) {

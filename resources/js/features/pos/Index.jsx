@@ -10,6 +10,21 @@ import { Minimize2, ArrowLeft, RefreshCw, ShoppingBag, Printer, X, Check, AlertC
 import { buildPrintHTML, silentPrint } from '../orders/components/OrderDetailsModal'
 import api from '../../shared/services/api'
 
+const toDatetimeLocalValue = (date = new Date()) => {
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const normalizeDatetimeLocal = (raw) => {
+    if (!raw) return ''
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw) && !/[zZ]|[+\-]\d{2}:\d{2}$/.test(raw)) {
+        return raw.slice(0, 16)
+    }
+    const parsed = new Date(raw)
+    if (Number.isNaN(parsed.getTime())) return ''
+    return toDatetimeLocalValue(parsed)
+}
+
 export default function POSIndex({ 
     products: initialProducts, 
     categories: initialCategories, 
@@ -54,6 +69,15 @@ export default function POSIndex({
         }
         return null
     })
+    const [customOrderDate, setCustomOrderDate] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search)
+            const initialCreated = urlParams.get('original_created_at') || localStorage.getItem('pos_editing_order_created_at') || null
+            return normalizeDatetimeLocal(initialCreated)
+        }
+        return ''
+    })
+    const [isOrderDateDirty, setIsOrderDateDirty] = useState(false)
     const [showFullReturnModal, setShowFullReturnModal] = useState(false)
     const hadItemsRef = useRef(false)
 
@@ -69,6 +93,8 @@ export default function POSIndex({
             if (oCreated) {
                 localStorage.setItem('pos_editing_order_created_at', oCreated)
                 setEditingOrderCreatedAt(oCreated)
+                setCustomOrderDate(normalizeDatetimeLocal(oCreated))
+                setIsOrderDateDirty(false)
             }
         }
     }, [])
@@ -226,6 +252,25 @@ export default function POSIndex({
     })
     const [hasMore, setHasMore]                    = useState(() => initialProducts?.next_page_url != null)
     const [isLoadingMore, setIsLoadingMore]        = useState(false)
+
+    const cartProductIds = cart.map(item => item.id).filter(Boolean)
+    const cartProductIdsKey = [...cartProductIds].sort((a, b) => a - b).join(',')
+
+    const { data: customerLastPrices = {} } = useQuery({
+        queryKey: ['pos-customer-last-prices', selectedCustomer?.id, editingOrderId, cartProductIdsKey],
+        queryFn: async () => {
+            const res = await api.get('/pos/customer-last-prices', {
+                params: {
+                    customer_id: selectedCustomer.id,
+                    product_ids: cartProductIds,
+                    exclude_order_id: editingOrderId || undefined,
+                },
+            })
+            return res.data?.last_prices || {}
+        },
+        enabled: Boolean(selectedCustomer?.id && cartProductIds.length > 0),
+        staleTime: 30000,
+    })
 
     // Debounce search input → appliedSearch
     useEffect(() => {
@@ -398,9 +443,12 @@ export default function POSIndex({
             setEditingOrder(null)
             setEditingOrderId(null)
             setEditingOrderCreatedAt(null)
+            setCustomOrderDate('')
+            setIsOrderDateDirty(false)
             hadItemsRef.current = false
             setNotice({ type: 'success', text: data.message || 'تم إتمام الطلب بنجاح!' })
             queryClient.invalidateQueries({ queryKey: ['pos-meta'] })
+            queryClient.invalidateQueries({ queryKey: ['pos-customer-last-prices'] })
         },
         onError: (err) => {
             setNotice({ type: 'error', text: err.response?.data?.message || 'حدث خطأ أثناء إتمام الطلب' })
@@ -602,6 +650,8 @@ export default function POSIndex({
         setSelectedCustomer(null)
         currentCustomerRef.current = null
         lastAddedItemIdRef.current = null
+        setCustomOrderDate('')
+        setIsOrderDateDirty(false)
         lastSyncedPayloadRef.current = JSON.stringify({ customerId: null, items: [] })
         api.post('/pos/clear-cart').catch(err => {
             console.error('Failed to clear POS cart in database:', err)
@@ -713,6 +763,7 @@ export default function POSIndex({
             paid_amount: paymentType === 'آجل' ? paidAmount : parseFloat(total.toFixed(2)),
             original_order_id: editingOrderId || undefined,
             original_created_at: editingOrderCreatedAt || undefined,
+            created_at: (isOrderDateDirty && customOrderDate) ? customOrderDate : undefined,
         })
     }
 
@@ -1102,6 +1153,17 @@ export default function POSIndex({
                             onFullReturnPrompt={() => setShowFullReturnModal(true)}
                             onFocusSearch={focusSearchInput}
                             onReturnToProducts={focusLastProductOrSearch}
+                            customerLastPrices={customerLastPrices}
+                            customOrderDate={customOrderDate}
+                            onCustomOrderDateChange={(val) => {
+                                setCustomOrderDate(val)
+                                setIsOrderDateDirty(true)
+                            }}
+                            onResetOrderDate={() => {
+                                setCustomOrderDate(editingOrderCreatedAt ? normalizeDatetimeLocal(editingOrderCreatedAt) : '')
+                                setIsOrderDateDirty(false)
+                            }}
+                            isOrderDateDirty={isOrderDateDirty}
                         />
                     </div>
                 </div>

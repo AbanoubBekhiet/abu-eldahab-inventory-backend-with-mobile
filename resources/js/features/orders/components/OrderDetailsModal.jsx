@@ -1,5 +1,8 @@
-import { X, Printer, Package, RotateCcw, Tag, Pencil } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { X, Printer, Package, RotateCcw, Tag, Pencil, Check } from 'lucide-react'
 import { usePage } from '@inertiajs/react'
+import api from '../../../shared/services/api'
 
 // Helper: safely parse a number from a possibly formatted string like "3,025.00 ج.م"
 function safeParseNumber(val) {
@@ -37,8 +40,48 @@ export function silentPrint(html) {
     }, 500)
 }
 
-export default function OrderDetailsModal({ order, onClose, onDiscount, onEditOrder, onFullReturn }) {
+export default function OrderDetailsModal({ order: initialOrder, onClose, onDiscount, onEditOrder, onFullReturn, onOrderUpdated }) {
     const { appSettings } = usePage().props
+    const queryClient = useQueryClient()
+    const [order, setOrder] = useState(initialOrder)
+    const [isEditingDate, setIsEditingDate] = useState(false)
+    const [dateInput, setDateInput] = useState(initialOrder?.created_at_input || '')
+    const [isSavingDate, setIsSavingDate] = useState(false)
+    const [dateError, setDateError] = useState('')
+
+    useEffect(() => {
+        setOrder(initialOrder)
+        setDateInput(initialOrder?.created_at_input || '')
+        setIsEditingDate(false)
+        setDateError('')
+    }, [initialOrder])
+
+    const handleSaveDate = async () => {
+        if (!dateInput) {
+            setDateError('يرجى تحديد التاريخ والوقت')
+            return
+        }
+        setIsSavingDate(true)
+        setDateError('')
+        try {
+            const res = await api.put(`/orders/${order.raw_id}`, {
+                created_at: dateInput,
+            })
+            if (res.data?.order) {
+                setOrder(res.data.order)
+                setDateInput(res.data.order.created_at_input || dateInput)
+                onOrderUpdated?.(res.data.order)
+            }
+            setIsEditingDate(false)
+            queryClient.invalidateQueries({ queryKey: ['orders'] })
+            queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+        } catch (err) {
+            setDateError(err.response?.data?.message || 'حدث خطأ أثناء تحديث التاريخ')
+        } finally {
+            setIsSavingDate(false)
+        }
+    }
+
     const handlePrint = () => {
         const printContent = buildPrintHTML(order, appSettings)
         silentPrint(printContent)
@@ -92,7 +135,59 @@ export default function OrderDetailsModal({ order, onClose, onDiscount, onEditOr
                                     </tr>
                                     <tr>
                                         <th className="bg-[#f5f5f5] p-2 border border-black font-bold">التاريخ</th>
-                                        <td className="p-2 border border-black font-bold">{order.date}</td>
+                                        <td className="p-2 border border-black font-bold">
+                                            {isEditingDate ? (
+                                                <div className="no-print flex flex-col gap-1.5">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <input
+                                                            type="datetime-local"
+                                                            value={dateInput}
+                                                            onChange={(e) => setDateInput(e.target.value)}
+                                                            className="px-2 py-1 rounded border border-[#2E5A44] text-xs font-semibold bg-white"
+                                                            dir="ltr"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleSaveDate}
+                                                            disabled={isSavingDate}
+                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#2E5A44] text-white text-xs font-bold hover:opacity-90 disabled:opacity-60"
+                                                        >
+                                                            <Check className="w-3 h-3" />
+                                                            <span>{isSavingDate ? 'جاري...' : 'حفظ'}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setIsEditingDate(false)
+                                                                setDateInput(order.created_at_input || '')
+                                                                setDateError('')
+                                                            }}
+                                                            disabled={isSavingDate}
+                                                            className="px-2 py-1 rounded border border-[#D6D4CE] bg-white text-[#5C5950] text-xs font-bold hover:bg-[#FAF9F6]"
+                                                        >
+                                                            إلغاء
+                                                        </button>
+                                                    </div>
+                                                    {dateError && (
+                                                        <span className="text-[11px] text-[#C0392B] font-semibold">{dateError}</span>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                    <span>{order.date}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setDateInput(order.created_at_input || '')
+                                                            setIsEditingDate(true)
+                                                        }}
+                                                        className="no-print text-[11px] font-bold px-2 py-0.5 rounded border border-[#ADCBBB] bg-[#EEF4F1] text-[#2E5A44] hover:bg-[#D5E6DC] transition-colors"
+                                                    >
+                                                        تعديل
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </td>
                                     </tr>
                                 </tbody>
                             </table>

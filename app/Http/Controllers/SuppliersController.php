@@ -41,7 +41,7 @@ class SuppliersController extends Controller
             'total_purchased'       => number_format($s->received_orders_sum_total_price ?? 0, 2),
         ]);
 
-        $products = Product::select('id', 'name', 'stock', 'price', 'cost_price', 'unit')
+        $products = Product::visible()->select('id', 'name', 'stock', 'price', 'cost_price', 'unit')
             ->orderBy('name')
             ->get()
             ->map(fn($p) => [
@@ -117,7 +117,8 @@ class SuppliersController extends Controller
             'total_price'  => floatval($o->total_price),
             'notes'        => $o->notes,
             'payment_type' => $o->payment_type ?? 'cash',
-            'created_at'   => $o->created_at->translatedFormat('d M Y'),
+            'created_at'       => $o->created_at->translatedFormat('d M Y'),
+            'created_at_input' => $o->created_at ? $o->created_at->format('Y-m-d\TH:i') : null,
             'items'        => $o->items->map(fn($item) => [
                 'id'           => $item->id,
                 'product_id'   => $item->product_id,
@@ -231,7 +232,7 @@ class SuppliersController extends Controller
             'balance'      => floatval($s->balance ?? 0),
         ]);
 
-        $products = Product::select('id', 'name', 'stock', 'price', 'cost_price', 'unit')
+        $products = Product::visible()->select('id', 'name', 'stock', 'price', 'cost_price', 'unit')
             ->orderBy('name')
             ->get()
             ->map(fn($p) => [
@@ -268,7 +269,8 @@ class SuppliersController extends Controller
                 'total_price'  => floatval($o->total_price),
                 'notes'        => $o->notes,
                 'payment_type' => $o->payment_type ?? 'cash',
-                'created_at'   => $o->created_at->translatedFormat('d M Y'),
+                'created_at'       => $o->created_at->translatedFormat('d M Y'),
+            'created_at_input' => $o->created_at ? $o->created_at->format('Y-m-d\TH:i') : null,
                 'items'        => $o->items->map(fn($item) => [
                     'id'           => $item->id,
                     'product_id'   => $item->product_id,
@@ -612,7 +614,8 @@ class SuppliersController extends Controller
             'total_price'  => floatval($o->total_price),
             'notes'        => $o->notes,
             'payment_type' => $o->payment_type ?? 'cash',
-            'created_at'   => $o->created_at->translatedFormat('d M Y'),
+            'created_at'       => $o->created_at->translatedFormat('d M Y'),
+            'created_at_input' => $o->created_at ? $o->created_at->format('Y-m-d\TH:i') : null,
             'items'        => $o->items->map(fn($item) => [
                 'id'           => $item->id,
                 'product_id'   => $item->product_id,
@@ -661,11 +664,14 @@ class SuppliersController extends Controller
         $data = $request->validate([
             'notes'              => 'nullable|string',
             'payment_type'       => 'required|in:cash,credit',
+            'created_at'         => 'nullable|date',
             'items'              => 'required|array|min:1',
             'items.*.product_id' => 'required|exists:products,id',
             'items.*.quantity'   => 'required|numeric|min:0',
             'items.*.price'      => 'required|numeric|min:0',
         ]);
+
+        $orderDate = !empty($data['created_at']) ? \Carbon\Carbon::parse($data['created_at']) : now();
 
         DB::beginTransaction();
         try {
@@ -679,6 +685,7 @@ class SuppliersController extends Controller
                 'total_price'  => $totalPrice,
                 'notes'        => $data['notes'] ?? null,
                 'payment_type' => $data['payment_type'],
+                'created_at'   => $orderDate,
             ]);
 
             foreach ($data['items'] as $item) {
@@ -688,13 +695,14 @@ class SuppliersController extends Controller
                     'quantity'          => $item['quantity'],
                     'price'             => $item['price'],
                     'total_price'       => $item['quantity'] * $item['price'],
+                    'created_at'        => $orderDate,
                 ]);
 
                 $product = Product::find($item['product_id']);
                 $product->increment('stock', $item['quantity']);
 
                 $updateData = ['cost_price' => $item['price']];
-                if ($product->stock > 0 && !$product->is_available_on_app) {
+                if ($product->stock > 0 && !$product->is_available_on_app && !$product->is_hidden) {
                     $updateData['is_available_on_app'] = true;
                 }
                 
@@ -710,6 +718,7 @@ class SuppliersController extends Controller
                     'received_order_id' => $order->id,
                     'amount'            => $totalPrice,
                     'description'       => 'فاتورة شراء آجل #' . $order->id,
+                    'created_at'        => $orderDate,
                 ]);
             }
 
@@ -911,6 +920,7 @@ class SuppliersController extends Controller
             'payment_type_raw' => $paymentTypeRaw,
             'paid_amount'      => $paymentTypeRaw === 'credit' ? 0.0 : floatval($order->total_price),
             'date'             => $order->created_at ? $order->created_at->locale('ar')->translatedFormat('j F Y g:i a') : '—',
+            'created_at_input' => $order->created_at ? $order->created_at->format('Y-m-d\TH:i') : null,
             'notes'            => $order->notes ?? '',
         ];
 
@@ -1012,6 +1022,7 @@ class SuppliersController extends Controller
             'supplier_id'        => 'required|exists:suppliers,id',
             'notes'              => 'nullable|string|max:1000',
             'payment_type'       => 'required|in:cash,credit',
+            'created_at'         => 'nullable|date',
             'items'              => 'required|array|min:1',
             'items.*.product_id' => 'required|exists:products,id',
             'items.*.quantity'   => 'required|numeric|gt:0',
@@ -1021,6 +1032,7 @@ class SuppliersController extends Controller
         DB::beginTransaction();
         try {
             $order = ReceivedOrder::with('items')->lockForUpdate()->findOrFail($id);
+            $orderDate = !empty($data['created_at']) ? \Carbon\Carbon::parse($data['created_at']) : ($order->created_at ?? now());
 
             // Reverse previous stock additions
             foreach ($order->items as $oldItem) {
@@ -1029,7 +1041,7 @@ class SuppliersController extends Controller
                     $restoredStock = max(0, floatval($oldProduct->stock) - floatval($oldItem->quantity));
                     $oldProduct->update([
                         'stock' => $restoredStock,
-                        'is_available_on_app' => $restoredStock > 0 ? $oldProduct->is_available_on_app : false,
+                        'is_available_on_app' => ($restoredStock > 0 && !$oldProduct->is_hidden) ? $oldProduct->is_available_on_app : false,
                     ]);
                 }
             }
@@ -1049,6 +1061,7 @@ class SuppliersController extends Controller
                 'total_price'  => $totalPrice,
                 'notes'        => $data['notes'] ?? null,
                 'payment_type' => $data['payment_type'],
+                'created_at'   => $orderDate,
             ]);
 
             foreach ($data['items'] as $item) {
@@ -1061,13 +1074,14 @@ class SuppliersController extends Controller
                     'quantity'          => $qty,
                     'price'             => $price,
                     'total_price'       => $qty * $price,
+                    'created_at'        => $orderDate,
                 ]);
 
                 $product = Product::where('id', $item['product_id'])->lockForUpdate()->first();
                 if ($product) {
                     $product->increment('stock', $qty);
                     $updateData = ['cost_price' => $price];
-                    if ($product->stock > 0 && !$product->is_available_on_app) {
+                    if ($product->stock > 0 && !$product->is_available_on_app && !$product->is_hidden) {
                         $updateData['is_available_on_app'] = true;
                     }
                     if ($product->price < $price) {
@@ -1083,6 +1097,7 @@ class SuppliersController extends Controller
                     'received_order_id' => $order->id,
                     'amount'            => $totalPrice,
                     'description'       => 'فاتورة شراء آجل #' . $order->id,
+                    'created_at'        => $orderDate,
                 ]);
             }
 

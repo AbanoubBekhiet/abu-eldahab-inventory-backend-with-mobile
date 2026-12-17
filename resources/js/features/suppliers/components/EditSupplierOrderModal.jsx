@@ -9,11 +9,19 @@ const INPUT_STYLE = { backgroundColor: '#F4F3EF', border: '1px solid #E2E0DA', c
 const LABEL_CLS = 'block text-xs font-bold mb-1'
 const LABEL_STYLE = { color: '#5C5950' }
 
+const getCurrentDatetimeLocal = () => {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
+
 export default function EditSupplierOrderModal({ order, suppliers = [], onClose, onSaved }) {
     const queryClient = useQueryClient()
     const [supplierId, setSupplierId] = useState(String(order.supplier_id || ''))
     const [paymentType, setPaymentType] = useState(order.payment_type_raw === 'credit' ? 'credit' : 'cash')
     const [notes, setNotes] = useState(order.notes || '')
+    const [orderDate, setOrderDate] = useState(order.created_at_input || '')
+    const [isDateModified, setIsDateModified] = useState(false)
     const [items, setItems] = useState(() =>
         (order.products || []).map(p => ({
             product_id: String(p.id),
@@ -84,6 +92,7 @@ export default function EditSupplierOrderModal({ order, suppliers = [], onClose,
             payment_type: paymentType,
             notes,
             items: validItems,
+            ...(isDateModified && orderDate ? { created_at: orderDate } : {}),
         })
     }
 
@@ -213,6 +222,34 @@ export default function EditSupplierOrderModal({ order, suppliers = [], onClose,
                                 }`}
                             >
                                 📋 آجل (على حساب المورد)
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Invoice Date & Time */}
+                    <div>
+                        <label className={LABEL_CLS} style={LABEL_STYLE}>تاريخ ووقت الفاتورة</label>
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="datetime-local"
+                                value={orderDate}
+                                onChange={(e) => {
+                                    setOrderDate(e.target.value)
+                                    setIsDateModified(true)
+                                }}
+                                className={`${INPUT_CLS} flex-1`}
+                                style={INPUT_STYLE}
+                                dir="ltr"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setOrderDate(getCurrentDatetimeLocal())
+                                    setIsDateModified(true)
+                                }}
+                                className="px-3.5 py-2 rounded-xl border border-[#ADCBBB] bg-[#EEF4F1] text-[#2E5A44] text-xs font-bold hover:bg-[#D5E6DC] transition-colors flex-shrink-0"
+                            >
+                                الآن
                             </button>
                         </div>
                     </div>

@@ -7,6 +7,12 @@ import { ArrowRight, Plus, Trash2, Search, X, ShoppingCart, User, Phone, MapPin,
 import AppLayout from '../../shared/layouts/AppLayout'
 import api from '../../shared/services/api'
 
+const getCurrentDatetimeLocal = () => {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+}
+
 export default function ReceiveOrder({
     suppliers: initialSuppliers = [],
     selectedSupplier: initialSelectedSupplier = null,
@@ -58,6 +64,8 @@ export default function ReceiveOrder({
     const [items, setItems] = useState([{ product_id: '', quantity: 1, price: '' }])
     const [notes, setNotes] = useState('')
     const [paymentType, setPaymentType] = useState('cash')
+    const [orderDate, setOrderDate] = useState(() => getCurrentDatetimeLocal())
+    const [isDateModified, setIsDateModified] = useState(false)
     const [successMessage, setSuccessMessage] = useState('')
     const [errorMessage, setErrorMessage] = useState('')
 
@@ -88,6 +96,8 @@ export default function ReceiveOrder({
         setItems([{ product_id: '', quantity: 1, price: '' }])
         setNotes('')
         setPaymentType('cash')
+        setOrderDate(getCurrentDatetimeLocal())
+        setIsDateModified(false)
         setErrorMessage('')
     }
 
@@ -131,7 +141,8 @@ export default function ReceiveOrder({
         receiveMutation.mutate({
             items: validItems,
             notes,
-            payment_type: paymentType
+            payment_type: paymentType,
+            ...(isDateModified && orderDate ? { created_at: orderDate } : {}),
         })
     }
 
@@ -370,6 +381,32 @@ export default function ReceiveOrder({
                                     >
                                         <span className="text-sm font-bold">آجل (دين للمورد)</span>
                                         <span className="text-[11px] text-[#7C7870] mt-1">تضاف لقائمة مستحقات المورد</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-[#5C5950] mb-1.5">تاريخ ووقت الفاتورة</label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="datetime-local"
+                                        value={orderDate}
+                                        onChange={e => {
+                                            setOrderDate(e.target.value)
+                                            setIsDateModified(true)
+                                        }}
+                                        className="flex-1 px-3 py-2.5 rounded-xl border border-[#D6D4CE] bg-white text-xs font-semibold text-[#1A2D23] focus:outline-none focus:border-[#2E5A44]"
+                                        dir="ltr"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setOrderDate(getCurrentDatetimeLocal())
+                                            setIsDateModified(true)
+                                        }}
+                                        className="px-3.5 py-2.5 rounded-xl border border-[#ADCBBB] bg-[#EEF4F1] text-[#2E5A44] text-xs font-bold hover:bg-[#D5E6DC] transition-colors flex-shrink-0"
+                                    >
+                                        الآن
                                     </button>
                                 </div>
                             </div>
