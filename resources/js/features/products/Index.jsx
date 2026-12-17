@@ -4,7 +4,7 @@ import AppLayout from '../../shared/layouts/AppLayout'
 import { Button, SearchInput } from '../../shared/components'
 import ProductCard from './components/ProductCard'
 import CategoryFilter from './components/CategoryFilter'
-import { Plus, LayoutGrid, List, Edit2, Trash2, X, Image as ImageIcon, UploadCloud, Info, Download, Tag, Printer, ChevronUp, ChevronDown, Check, History, Truck, EyeOff } from 'lucide-react'
+import { Plus, LayoutGrid, List, Edit2, Trash2, X, Image as ImageIcon, UploadCloud, Info, Download, Tag, Printer, ChevronDown, Check, History, Truck, EyeOff } from 'lucide-react'
 import api, { getLogoUrl } from '../../shared/services/api'
 
 export default function ProductsIndex({ products: initialProducts, total_count: initialTotalCount, categories: initialCategories, filters: initialFilters }) {
@@ -56,40 +56,6 @@ export default function ProductsIndex({ products: initialProducts, total_count: 
         } finally {
             setLoadingHistory(false)
         }
-    }
-
-    // Floating Side Scroll State & Handlers
-    const [scrollProgress, setScrollProgress] = useState(0)
-
-    useEffect(() => {
-        const handleScroll = () => {
-            const scrollTop = window.scrollY || document.documentElement.scrollTop
-            const scrollHeight = document.documentElement.scrollHeight - document.documentElement.clientHeight
-            if (scrollHeight > 0) {
-                setScrollProgress(Math.min(100, Math.max(0, Math.round((scrollTop / scrollHeight) * 100))))
-            } else {
-                setScrollProgress(0)
-            }
-        }
-
-        window.addEventListener('scroll', handleScroll, { passive: true })
-        handleScroll()
-        return () => window.removeEventListener('scroll', handleScroll)
-    }, [])
-
-    const scrollToTop = () => {
-        window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
-
-    const scrollToBottom = () => {
-        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
-    }
-
-    const handleTrackClick = (e) => {
-        const rect = e.currentTarget.getBoundingClientRect()
-        const clickRatio = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-        const scrollHeight = document.documentElement.scrollHeight - document.documentElement.clientHeight
-        window.scrollTo({ top: clickRatio * scrollHeight, behavior: 'smooth' })
     }
 
     // Offer Modal State
@@ -588,7 +554,7 @@ export default function ProductsIndex({ products: initialProducts, total_count: 
     }
 
     return (
-        <AppLayout title="المنتجات" subtitle={`إجمالي ${totalCount || loadedProducts.length} منتج متوفر`}>
+        <AppLayout title="المنتجات" subtitle={`إجمالي ${totalCount || loadedProducts.length} منتج متوفر`} leftScrollbar>
             {/* Status/Flash Alerts */}
             {alert && (
                 <div 
@@ -1685,54 +1651,6 @@ export default function ProductsIndex({ products: initialProducts, total_count: 
                 </div>
             )}
 
-            {/* Floating Side Scroll Controller */}
-            <div 
-                className="fixed left-5 sm:left-7 bottom-8 z-30 hidden md:flex flex-col items-center gap-1.5 p-2 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-[#EAE8E2] transition-all duration-300 hover:shadow-2xl select-none"
-                style={{ direction: 'rtl' }}
-            >
-                {/* Scroll to Top Button */}
-                <button
-                    type="button"
-                    onClick={scrollToTop}
-                    className="p-2.5 rounded-xl hover:bg-[#EBF5EF] text-[#5C5950] hover:text-[#2E5A44] transition-all active:scale-90 group relative flex items-center justify-center cursor-pointer"
-                    title="الصعود لأول الصفحة"
-                >
-                    <ChevronUp className="w-5 h-5 transition-transform group-hover:-translate-y-0.5" />
-                    <span className="absolute left-full ml-2.5 px-2.5 py-1 bg-[#1A2D23] text-white text-[11px] font-bold rounded-lg opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap shadow-lg">
-                        أول الصفحة
-                    </span>
-                </button>
-
-                {/* Interactive Scroll Progress Track */}
-                <div 
-                    onClick={handleTrackClick}
-                    className="w-2 h-20 bg-[#F4F3EF] hover:bg-[#EAE8E2] rounded-full overflow-hidden relative my-0.5 cursor-pointer transition-colors group relative"
-                    title={`انقر للتنقل السريع (${scrollProgress}%)`}
-                >
-                    <div
-                        className="w-full bg-[#2E5A44] rounded-full transition-all duration-150 pointer-events-none"
-                        style={{ height: `${scrollProgress}%` }}
-                    />
-                </div>
-
-                {/* Percentage Display */}
-                <span className="text-[10px] font-bold text-[#7C7870] font-mono leading-none py-0.5" dir="ltr">
-                    {scrollProgress}%
-                </span>
-
-                {/* Scroll to Bottom Button */}
-                <button
-                    type="button"
-                    onClick={scrollToBottom}
-                    className="p-2.5 rounded-xl hover:bg-[#EBF5EF] text-[#5C5950] hover:text-[#2E5A44] transition-all active:scale-90 group relative flex items-center justify-center cursor-pointer"
-                    title="النزول لآخر الصفحة"
-                >
-                    <ChevronDown className="w-5 h-5 transition-transform group-hover:translate-y-0.5" />
-                    <span className="absolute left-full ml-2.5 px-2.5 py-1 bg-[#1A2D23] text-white text-[11px] font-bold rounded-lg opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap shadow-lg">
-                        آخر الصفحة
-                    </span>
-                </button>
-            </div>
             {/* PRODUCT SUPPLY HISTORY MODAL */}
             {historyProduct && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in" dir="rtl">
